@@ -61,7 +61,7 @@ The paper trained each policy with 100–300M samples, about 30–140 h on 16 CP
 | End-effectors in Φ | hands, feet | `left/right_ankle_roll_link`, `left/right_wrist_yaw_link` (mjlab's G1 model has no `head_link`, so MimicKit's fifth key body is dropped; this matches the paper's "hands and feet") |
 | Root rotation in Φ | "local rotation of each joint", with the root designated as the pelvis | Root tilt (6D normal-tangent of the pelvis rotation in the heading frame) **on** by default: the pelvis is the root free joint, so its local rotation is part of "each joint". Root height **off** (not in the §5.3 list). `variant=mimickit` turns both on |
 | Simulator | Custom, CPU | mjlab 1.4.0 on MuJoCo-Warp (GPU), 50 Hz control, 4 substeps |
-| Action | Target joint positions for PD control | Target joint positions about the default pose (mjlab position actuators, G1 gains from `g1_mjlab`) |
+| Action | Target joint positions for PD control | Target joint positions, MimicKit's zero-centered normalized parameterization (see §6.2); mjlab position actuators with mjlab's G1 gains |
 | Policy observation | Full link state in local frame (§6.1) | Same: full link state from the simulator, plus the task goal. No sensor noise (sim-only, as in the paper) |
 | Task | Target Heading, `v* ∈ [1, 5] m/s` | Target Heading with the same reward (Eq. 11), `v*` range limited to what the G1 data covers (see §5), initially `[0.5, 2.0] m/s` |
 | Early termination | Any non-foot body touches the ground | Same rule via mjlab contact sensors |
@@ -127,10 +127,12 @@ applications/g1_amp/
 | Stepsizes | 2×10⁻⁶ – 10⁻⁴, SGD | Start from MimicKit's GPU-scale values (SGD momentum, policy 10⁻⁴, D 2.5×10⁻⁴) | Paper stepsizes are tuned for 4096-sample batches and would be far too slow at 131k |
 | Robot | 34-DoF humanoid | 29-DoF G1 | Available robot; hinge joints only |
 | Target speed | 1–5 m/s | about 0.5–2 m/s | G1 and LAFAN1 speed range |
+| PPO clip threshold | 0.02 | **0.2** (from E1-r2 on) | E1-r1 with 0.02 froze the policy: with fixed σ = 0.05 over 29 action dims, a mean shift of about 2×10⁻⁴ per dimension already changes log π by about 0.02, so the ratio leaves ±2% after the first minibatch. The paper's 0.02 was paired with its own Σ, whose value is not reported |
+| Action parameterization | PD target joint positions | **MimicKit's**: `q_tgt = a · 1.4 · max(|q_low|, |q_high|)` per joint, zero-centered, σ = 0.05 in this normalized space (from E1-r3 on) | E1-r2 used mjlab's `q0 + a · G1_ACTION_SCALE`, so the σ copied from MimicKit was about 7× smaller in radians (≈ 0.022 vs. 0.16 rad median) and each unit of policy output moved the joints about 7× less; a σ only has meaning in the action units it was tuned for |
 | Replay-buffer input | every collected transition | a random subset of 4096 transitions per iteration | keeps the 10⁵ buffer spanning about 25 iterations, as in the paper; pushing all ~131k GPU samples would overwrite it every iteration |
 | Discriminator input normalization | not described | running mean/std over dataset and policy transitions; gradient penalty on the normalized features | as the authors' code; keeps both distributions on a common scale |
 
-Everything else (Eq. 4–8, Φ, `w_gp`, replay buffer, RSI, early termination, fixed σ, network shapes, `w_G = w_S = 0.5`, PPO clip 0.02) follows the paper. If the clip of 0.02 stalls learning at GPU batch sizes, we will log it as a deviation and compare it with 0.2, rather than silently changing it.
+Everything else (Eq. 4–8, Φ, `w_gp`, replay buffer, RSI, early termination, fixed σ, network shapes, `w_G = w_S = 0.5`, PPO clip 0.02) follows the paper. The clip of 0.02 did stall learning in E1-r1, so it was replaced by 0.2 and logged as a deviation (table above).
 
 ## 7. Experiments and Acceptance
 
@@ -219,7 +221,7 @@ Logged every iteration: task reward, style reward (mean and std), discriminator 
 | Φ 中的末端执行器 | 手、脚 | `left/right_ankle_roll_link`、`left/right_wrist_yaw_link`（mjlab 的 G1 模型没有 `head_link`，因此去掉 MimicKit 的第五个关键部位；这与论文的“手和脚”一致） |
 | Φ 中的根节点旋转 | “每个关节的局部旋转”，并指定根节点为骨盆 | 根节点倾斜（骨盆在朝向坐标系中的旋转，用 6D 法向-切向编码）默认**开启**：骨盆是根节点自由关节，它的局部旋转属于“每个关节”。根节点高度默认**关闭**（不在 §5.3 的列表中）。`variant=mimickit` 两项都开启 |
 | 仿真器 | 自研，CPU | mjlab 1.4.0，基于 MuJoCo-Warp（GPU），控制频率 50 Hz，每步 4 个子步 |
-| 动作 | PD 控制的目标关节角 | 相对默认姿态的目标关节角（mjlab 位置执行器，增益沿用 `g1_mjlab`） |
+| 动作 | PD 控制的目标关节角 | 目标关节角，采用 MimicKit 以 0 为中心的归一化参数化（见 §6.2）；mjlab 位置执行器，使用 mjlab 的 G1 增益 |
 | 策略观测 | 局部坐标系下的完整连杆状态（§6.1） | 相同：仿真器给出的完整连杆状态，加上任务目标。不加传感器噪声（与论文一样只在仿真中） |
 | 任务 | Target Heading，`v* ∈ [1, 5] m/s` | Target Heading，reward 相同（公式 11），`v*` 范围限制在 G1 数据覆盖的区间内（见 §5），初定 `[0.5, 2.0] m/s` |
 | 提前终止 | 除脚以外的身体部位触地 | 规则相同，用 mjlab 接触传感器实现 |
@@ -285,10 +287,12 @@ applications/g1_amp/
 | 步长 | 2×10⁻⁶ 到 10⁻⁴，SGD | 从 MimicKit 的 GPU 规模取值起步（带动量 SGD，策略 10⁻⁴，判别器 2.5×10⁻⁴） | 论文的步长是按 4096 样本的 batch 调的，放到 13.1 万样本下会慢得多 |
 | 机器人 | 34 自由度人形 | 29 自由度 G1 | 现有机器人；只有铰链关节 |
 | 目标速度 | 1 到 5 m/s | 约 0.5 到 2 m/s | G1 和 LAFAN1 的速度范围 |
+| PPO 裁剪阈值 | 0.02 | **0.2**（从 E1-r2 起） | E1-r1 用 0.02 时策略被锁死：σ = 0.05 固定、动作 29 维时，每维均值只变化约 2×10⁻⁴，log π 就会变化约 0.02，第一个 minibatch 之后概率比就超出 ±2%。论文的 0.02 与它自己设定的 Σ 配套，而 Σ 的具体值论文没有给出 |
+| 动作参数化 | PD 控制的目标关节角 | **按 MimicKit**：每个关节 `q_tgt = a · 1.4 · max(|q_low|, |q_high|)`，以 0 为中心，σ = 0.05 定义在这个归一化空间里（从 E1-r3 起） | E1-r2 用的是 mjlab 的 `q0 + a · G1_ACTION_SCALE`，从 MimicKit 照搬的 σ 折算成关节角约小 7 倍（中位数约 0.022 rad 对 0.16 rad），策略输出每变化一个单位，关节的移动也小约 7 倍；σ 只有在它被调出来的那套动作单位里才有意义 |
 | 回放池写入 | 每条采集到的转移都写入 | 每轮随机写入 4096 条 | 让 10⁵ 容量的回放池覆盖约 25 轮，与论文比例一致；若把 GPU 上每轮约 13.1 万条全部写入，回放池每轮都会被整体覆盖 |
 | 判别器输入归一化 | 未说明 | 对数据集和策略转移统计滑动均值和方差；梯度惩罚对归一化后的特征求导 | 与作者代码一致；让两种分布处在同一尺度上 |
 
-其余部分（公式 4 到 8、Φ、`w_gp`、回放池、RSI、提前终止、固定 σ、网络结构、`w_G = w_S = 0.5`、PPO 裁剪 0.02）都按论文实现。如果裁剪阈值 0.02 在 GPU 的 batch 规模下导致学习停滞，会把它记录为偏离并与 0.2 对比，而不是悄悄改掉。
+其余部分（公式 4 到 8、Φ、`w_gp`、回放池、RSI、提前终止、固定 σ、网络结构、`w_G = w_S = 0.5`、PPO 裁剪 0.02）都按论文实现。裁剪阈值 0.02 在 E1-r1 中确实导致学习停滞，因此改为 0.2 并记录为偏离（见上表）。
 
 ## 7. 实验与验收标准
 

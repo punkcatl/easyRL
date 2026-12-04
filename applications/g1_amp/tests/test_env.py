@@ -76,3 +76,48 @@ def test_lying_on_the_ground_terminates(env):
   robot.write_joint_state_to_sim(robot.data.default_joint_pos.clone(), torch.zeros(3, 29))
   _, _, term, _, _ = env.step(torch.zeros(3, 29))
   assert term.all()
+
+
+def test_mimickit_scale_uses_hard_joint_limits():
+  """1.4 * max(|low|, |high|) from the model's XML ranges (not mjlab's 0.9 soft limits)."""
+  import mujoco
+
+  from g1_amp.robots import JOINT_NAMES, get_g1_amp_robot_cfg
+  from g1_amp.robots.g1_cfg import joint_hard_ranges, mimickit_action_scale
+  from mjlab.entity import Entity
+
+  model = Entity(get_g1_amp_robot_cfg()).spec.compile()
+  ranges, scale = joint_hard_ranges(), mimickit_action_scale()
+  assert set(scale) == set(JOINT_NAMES)
+  for n in JOINT_NAMES:
+    lo, hi = model.jnt_range[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, n)]
+    assert ranges[n] == pytest.approx((lo, hi))
+    assert scale[n] == pytest.approx(1.4 * max(abs(lo), abs(hi)))
+  assert scale["left_knee_joint"] == pytest.approx(1.4 * 2.8798, abs=1e-3)  # hard limit 2.88 rad
+
+
+def test_mimickit_action_targets_and_noise_in_rad(env):
+  """Zero-centered targets q = a * 1.4 * max|limit|; sigma = 0.05 maps to 0.05 * that in rad."""
+  from g1_amp.robots.g1_cfg import mimickit_action_scale
+
+  assert env.cfg.actions["joint_pos"].use_default_offset is False
+  term = env.action_manager.get_term("joint_pos")
+  expected = torch.tensor([mimickit_action_scale()[n] for n in term.target_names])
+  term.process_actions(torch.zeros(3, 29))
+  torch.testing.assert_close(term._processed_actions, torch.zeros(3, 29))  # no default-pose offset
+  term.process_actions(torch.ones(3, 29))
+  torch.testing.assert_close(term._processed_actions, expected.expand(3, 29))  # a = 1 -> 1.4 * max|limit|
+  term.process_actions(-torch.ones(3, 29))
+  torch.testing.assert_close(term._processed_actions, -expected.expand(3, 29))
+  noise = torch.randn(20000, 29) * 0.05  # fixed sigma in normalized action space
+  term_scale = term._scale[0]
+  torch.testing.assert_close((noise * term_scale).std(0), 0.05 * expected, rtol=0.03, atol=0)
+
+
+def test_mjlab_action_param_keeps_default_offset():
+  from g1_amp.tasks.amp_env_cfg import make_amp_env_cfg
+
+  cfg = make_amp_env_cfg([str(NPZ)], num_envs=1, action_param="mjlab")
+  assert cfg.actions["joint_pos"].use_default_offset is True
+  cfg = make_amp_env_cfg([str(NPZ)], num_envs=1)
+  assert cfg.actions["joint_pos"].use_default_offset is False  # default is MimicKit's parameterization

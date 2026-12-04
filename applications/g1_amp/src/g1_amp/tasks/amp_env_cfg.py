@@ -28,7 +28,7 @@ import torch
 from g1_amp.amp.features import features_from_body_arrays
 from g1_amp.motion.motion_lib import MotionLib
 from g1_amp.robots import BODY_NAMES, FOOT_BODY_NAMES, JOINT_NAMES, KEY_BODY_NAMES, get_g1_amp_robot_cfg
-from g1_amp.robots.g1_cfg import ACTION_SCALE
+from g1_amp.robots.g1_cfg import ACTION_SCALE, mimickit_action_scale
 from g1_amp.tasks.heading import HeadingCommandCfg, heading_reward
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.envs.mdp import terminations as mjlab_terms
@@ -160,9 +160,19 @@ def make_amp_env_cfg(
   feature_flags: dict | None = None,
   episode_length_s: float = 10.0,
   debug_vis: bool = False,
+  action_param: str = "mimickit",
 ) -> ManagerBasedRlEnvCfg:
-  """AMP env config. ``task="heading"`` (E2) or ``task="none"`` (E1, style only)."""
+  """AMP env config. ``task="heading"`` (E2) or ``task="none"`` (E1, style only).
+
+  ``action_param``:
+    * "mimickit" (default): zero-centered PD targets q = a * 1.4 * max(|q_low|, |q_high|)
+      per joint (hard limits), MimicKit's parameterization. The paper defines actions
+      as PD target joint positions without an offset, and the fixed sigma = 0.05 copied
+      from MimicKit only has its meaning in these units.
+    * "mjlab": q = default pose + a * 0.25 * effort / stiffness (E1-r1/E1-r2 runs).
+  """
   assert task in ("heading", "none")
+  assert action_param in ("mimickit", "mjlab"), action_param
   flags = feature_flags or {"include_root_tilt": True, "include_root_height": False}
   files = tuple(str(f) for f in motion_files)
 
@@ -215,8 +225,8 @@ def make_amp_env_cfg(
       "joint_pos": JointPositionActionCfg(
         entity_name="robot",
         actuator_names=(".*",),
-        scale=ACTION_SCALE,
-        use_default_offset=True,
+        scale=mimickit_action_scale() if action_param == "mimickit" else ACTION_SCALE,
+        use_default_offset=action_param == "mjlab",
       )
     },
     commands=commands,

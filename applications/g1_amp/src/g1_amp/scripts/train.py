@@ -46,18 +46,22 @@ class TrainArgs:
   """2 iterations, 4 envs, CPU. Overrides num_envs/iterations/device/run_name."""
   variant: str = "paper"
   """paper or mimickit (discriminator loss, reward, features; spec §6.1)."""
+  action_param: str = "mimickit"
+  """mimickit (zero-centered, 1.4 x joint range; default from E1-r3) or mjlab (E1-r1/r2)."""
   save_every: int = 500
   save_replay: bool = True
   """Store the discriminator replay buffer in checkpoints (about 66 MB at 1e5 x 164)."""
   resume: Path | None = None
   tensorboard: bool = True
+  tf32: bool = True
+  """Allow TF32 matmuls/convolutions on Ampere+ GPUs (about 2.5x faster fp32 GEMMs)."""
   seed: int = 0
   agent: AMPConfig = field(default_factory=AMPConfig)
 
 
 def build(args: TrainArgs):
   cfg = apply_experiment(args.agent, args.experiment, args.variant)
-  env, lib = make_env(args.experiment, args.variant, args.num_envs, args.device)
+  env, lib = make_env(args.experiment, args.variant, args.num_envs, args.device, action_param=args.action_param)
   agent = AMPAgent(env, lib.sample_transitions, cfg, device=args.device)
   return env, lib, agent
 
@@ -77,6 +81,9 @@ def main(args: TrainArgs) -> None:
   if args.device.startswith("cuda") and not torch.cuda.is_available():
     raise SystemExit("CUDA is not available (reboot to fix the driver), or use --smoke / --device cpu")
   torch.manual_seed(args.seed)
+  if args.tf32:
+    torch.backends.cuda.matmul.allow_tf32 = True
+    torch.backends.cudnn.allow_tf32 = True
   out = RESULTS / args.run_name
   out.mkdir(parents=True, exist_ok=True)
   (out / "config.json").write_text(json.dumps(asdict(args), indent=2, default=str))
@@ -110,7 +117,9 @@ def main(args: TrainArgs) -> None:
       f"acc demo/agent {logs['disc/acc_demo']:.2f}/{logs['disc/acc_agent']:.2f} | "
       f"pi {logs['ppo/policy_loss']:.4f} V {logs['ppo/value_loss']:.4f} clip {logs['ppo/clip_frac']:.3f} | "
       f"ep_len {logs['episode/length_mean']:.1f} term {logs['episode/terminations']:.0f} | "
-      f"{logs['time/iteration_s']:.1f}s",
+      f"|W| {logs['policy/out_w_abs']:.5f} kl {logs['ppo/approx_kl']:.4f} | "
+      f"{logs['time/iteration_s']:.1f}s"
+      + (f" | mem {torch.cuda.max_memory_allocated() / 2**30:.2f}G" if torch.cuda.is_available() and args.device.startswith("cuda") else ""),
       flush=True,
     )
     if args.save_every and it % args.save_every == 0:

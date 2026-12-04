@@ -65,7 +65,7 @@ class AMPConfig:
   # PPO
   gamma: float = 0.99  # Table 4 (tasks); 0.95 for single-clip imitation
   lam: float = 0.95  # GAE(lambda) and TD(lambda)
-  clip: float = 0.02  # Table 4
+  clip: float = 0.2  # Table 4 says 0.02; 0.2 from E1-r2 (necessary deviation, docs/deviations.md)
   ppo_epochs: int = 5
   num_minibatches: int = 4
   normalize_advantages: bool = True
@@ -301,6 +301,8 @@ class AMPAgent:
       "episode/task_return_mean": data["ep_ret"].mean().item() if data["ep_ret"].numel() else float("nan"),
       "episode/terminations": float(data["n_term"]),
       "episode/timeouts": float(data["n_trunc"]),
+      "policy/out_w_abs": self.actor.mu[-1].weight.abs().mean().item(),  # init ~0.005
+      "policy/mean_abs_action": data["act"].abs().mean().item(),
       "time/collect_s": t_collect,
       "time/iteration_s": time.time() - t0,
     })

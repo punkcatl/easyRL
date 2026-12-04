@@ -33,6 +33,10 @@ class PlayArgs:
   video: bool = False
   """Render offscreen to an mp4 instead of opening a viewer."""
   seconds: float = 10.0
+  single_episode: bool = False
+  """Video of ONE episode without auto-reset: recording stops at the first fall or
+  time-out, so a fall cannot be hidden by a reset. The episode limit is raised to
+  ``seconds``."""
   output: Path | None = None
   """mp4 path (default: <checkpoint dir>/play.mp4)."""
 
@@ -56,9 +60,11 @@ def main(args: PlayArgs) -> None:
   variant = args.variant or run_cfg.get("variant", "paper")
   env, _ = make_env(
     experiment, variant, args.num_envs, args.device,
-    auto_reset=True,  # the viewer / video loop does not handle manual resets
+    auto_reset=not args.single_episode,  # the viewer / looping video do not handle manual resets
     render_mode="rgb_array" if args.video else None,
     debug_vis=True,
+    action_param=run_cfg.get("action_param", "mjlab" if args.checkpoint else "mimickit"),
+    episode_length_s=max(args.seconds, 10.0) if args.single_episode else 10.0,
   )
   obs, _ = env.reset()
   act_dim = env.action_manager.total_action_dim
@@ -85,9 +91,16 @@ def main(args: PlayArgs) -> None:
   import mediapy
 
   frames = []
+  status = "time limit"
   for _ in range(int(args.seconds / env.step_dt)):
-    obs, *_ = env.step(policy(obs))
+    obs, _, term, trunc, _ = env.step(policy(obs))
     frames.append(env.render())
+    if args.single_episode and bool(term[0] | trunc[0]):
+      status = "fell (early termination)" if bool(term[0]) else "episode time-out"
+      frames += [frames[-1]] * 25  # hold the last frame for 0.5 s
+      break
+  if args.single_episode:
+    print(f"[g1_amp] single episode: {status} after {len(frames) * env.step_dt:.2f} s (incl. 0.5 s hold if ended)")
   out = args.output or ((args.checkpoint.parent if args.checkpoint else RESULTS) / "play.mp4")
   out.parent.mkdir(parents=True, exist_ok=True)
   mediapy.write_video(str(out), frames, fps=round(1.0 / env.step_dt))

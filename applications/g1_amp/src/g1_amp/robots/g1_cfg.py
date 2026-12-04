@@ -104,7 +104,38 @@ KEY_BODY_NAMES: tuple[str, ...] = (
 # (AMP §6.3: any body part except the feet). G1 foot geoms belong to these.
 FOOT_BODY_NAMES: tuple[str, ...] = ("left_ankle_roll_link", "right_ankle_roll_link")
 
+# mjlab's action parameterization: target = default pose + a * scale,
+# scale = 0.25 * effort_limit / stiffness (regex keys). action_param="mjlab".
 ACTION_SCALE = G1_ACTION_SCALE
+
+# MimicKit's action parameterization (action_param="mimickit", the default):
+# zero-centered target = a * 1.4 * max(|q_low|, |q_high|) per revolute joint
+# (MimicKit char_env._build_action_bounds_pos with zero_center_action=True,
+# mapped through base_agent._build_action_normalizer). Joint ranges are the
+# model's HARD limits (jnt_range from the XML), as in MimicKit; mjlab's soft
+# limits (soft_joint_pos_limit_factor = 0.9) are not used.
+MIMICKIT_RANGE_FACTOR = 1.4
+
+
+def joint_hard_ranges() -> dict[str, tuple[float, float]]:
+  """Hard (XML) position limits of the 29 actuated joints."""
+  import mujoco
+
+  from mjlab.entity import Entity
+
+  model = Entity(get_g1_amp_robot_cfg()).spec.compile()
+  out = {}
+  for name in JOINT_NAMES:
+    j = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
+    assert j >= 0 and model.jnt_limited[j], f"{name} must be a limited joint"
+    lo, hi = model.jnt_range[j]
+    out[name] = (float(lo), float(hi))
+  return out
+
+
+def mimickit_action_scale() -> dict[str, float]:
+  """Per-joint action scale 1.4 * max(|low|, |high|), keyed by exact joint name."""
+  return {n: MIMICKIT_RANGE_FACTOR * max(abs(lo), abs(hi)) for n, (lo, hi) in joint_hard_ranges().items()}
 
 
 def get_g1_amp_robot_cfg() -> EntityCfg:

@@ -62,11 +62,124 @@ Paper-faithful AMP reproduction on Unitree G1 (mjlab). Design: `docs/design/amp/
 | Replay buffer input | 4096 random transitions per iteration into a 1e5 buffer | Paper: 4096 samples per iteration and a 1e5 buffer (~25 iterations of history) |
 | Task reward scale | `scale_rewards_by_dt=False` | Eq. 11 in [0, 1], same scale as Eq. 7 |
 | Optimizers | SGD, momentum 0.9; actor 1e-4, critic 1e-4, D 2.5e-4; fixed σ = 0.05 | GPU-scale values from MimicKit (spec §6.2) |
-| PPO clip | 0.02 (paper) | **Smoke run shows clip fraction ≈ 0.95**: with σ = 0.05 and 29 action dims, almost every sample leaves the ±2% ratio band after the first minibatch. Keep 0.02 for the first E1 run and compare with 0.2 (MimicKit) if learning stalls |
+| PPO clip | 0.02 (paper) → **0.2 from E1-r2** (see E1-r1/E1-r2) | **Smoke run shows clip fraction ≈ 0.95**: with σ = 0.05 and 29 action dims, almost every sample leaves the ±2% ratio band after the first minibatch. Keep 0.02 for the first E1 run and compare with 0.2 (MimicKit) if learning stalls |
 
 ## Rounds
 
-No training yet (the GPU needs a reboot first).
+### E1-r1: single-clip imitation (logged 2026-12-04, before launch)
+
+| Setting | Value |
+|---------|-------|
+| Run tag / output | `e1_r1` → `results/e1_r1/` (log `train.log`, TensorBoard `tb/`, checkpoints every 200 iterations) |
+| Clip | `walk1_subject5` (261 s, median 0.86 m/s) |
+| Rewards | `w_G = 0`, `w_S = 1` (style only), γ = 0.95 (Table 4, single-clip imitation) |
+| Variant | `paper`: LSGAN (Eq. 6), style reward Eq. 7, gradient penalty on dataset samples, `w_gp = 10`, Phi with root tilt (82-D) |
+| PPO | clip **0.02** (paper), GAE λ = 0.95, 5 epochs × 4 minibatches, no gradient clipping, advantages normalized |
+| Optimizers | SGD momentum 0.9; actor 1e-4, critic 1e-4, D 2.5e-4; fixed σ = 0.05 |
+| D | K = 4096 dataset + 4096 replay samples per step, `samples / K` steps per iteration, replay 1e5 with 4096 pushes per iteration |
+| Envs / rollout | 4096 envs × 32 steps = 131k samples per iteration (reduce if the dry run shows memory or throughput problems) |
+| Precision | TF32 matmuls enabled |
+| Budget | 3600 iterations ≈ 3 h (from the dry run) |
+| Dry run (20 iterations, 4096 envs) | 3.0 s per iteration, peak GPU memory 1.64 GiB. D separates the two distributions within 2 iterations (accuracy demo/agent 1.00/0.96–1.00), style reward falls from 0.76 to 0.11, episode length flat at ~42 steps (0.84 s), clip fraction ~0.38. Watched at ~200 iterations: if style reward stays near 0 with flat episode length, stop and decide (D steps per iteration = 32 at lr 2.5e-4 may be too strong vs. the paper's ~16 steps at 1e-5) |
+| Expected | Episode length rises from ~1 s (untrained falls) toward the 10 s limit; style reward rises from ~0.75; D accuracy stays well below 1.0 |
+| Pass criterion (spec §7 E1) | The G1 walks continuously in the clip's style for a 10 s episode without falling; D accuracy clearly below 100% (not collapsed) |
+| Red flags | D accuracy → 1.0 with style reward → 0; clip fraction ≈ 1 with flat episode length after ~500 iterations (then relaunch with clip 0.2, logged as a deviation); NaNs |
+
+**E1-r1 result (stopped at iteration 218, ~13 min; last checkpoint `model_200.pt`): red flag, policy stalled at initialization.**
+
+| Iteration | Style reward | D acc demo/agent | D loss | Grad penalty | Episode length (steps) | Clip fraction |
+|-----------|--------------|------------------|--------|--------------|------------------------|---------------|
+| 1 | 0.757 | 0.97 / 0.53 | 1.459 | 0.0117 | 29.7 | 0.34 |
+| 25 | 0.099 | 1.00 / 1.00 | 0.194 | 0.0283 | 41.8 | 0.52 |
+| 50 | 0.084 | 1.00 / 1.00 | 0.160 | 0.0238 | 41.6 | 0.53 |
+| 100 | 0.072 | 1.00 / 1.00 | 0.131 | 0.0199 | 41.6 | 0.44 |
+| 150 | 0.068 | 1.00 / 1.00 | 0.114 | 0.0177 | 42.0 | 0.46 |
+| 200 | 0.062 | 1.00 / 1.00 | 0.103 | 0.0161 | 41.7 | 0.31 |
+
+- Iteration time 3.0–4.2 s, peak GPU memory 1.64 GiB. No NaNs.
+- Evaluation of `model_200.pt` (64 deterministic episodes): survival 0%, mean episode 0.79 s, D accuracy 1.00 / 1.00.
+- **Diagnosis:** the policy has not moved from its initialization. The actor output-layer mean |W| is 0.00511, the same as at initialization (uniform ±0.01 → 0.005), and the mean action is 0.019, below the fixed σ = 0.05. The robot holds the default pose and falls from the RSI walking states. D separating the data is a consequence, not the cause.
+- **Likely cause:** policy step size. With σ = 0.05 over 29 dimensions the log-probability is very sensitive, so ~40% of samples leave the ±2% band of clip 0.02 and the remaining gradient is small at SGD 1e-4. MimicKit's GPU configuration uses clip 0.2 and 40 actor steps of 16384 samples per iteration (we use 20 steps of 32768).
+- This is outside the pre-agreed clip fallback (that one assumed D not collapsed), so no relaunch was made. Decision: option A (E1-r2 below).
+
+### E1-r2: single-clip imitation, PPO clip 0.2 (logged 2026-12-04, before launch)
+
+**Single change vs. E1-r1:** PPO clip 0.02 → **0.2**. Everything else is identical (clip `walk1_subject5`, `w_G = 0`, γ = 0.95, variant `paper`, 4096 envs × 32 steps, SGD momentum 0.9 with lrs 1e-4 / 1e-4 / 2.5e-4, σ = 0.05, TF32, 3600-iteration budget, checkpoints every 200). Output `results/e1_r2/`. Logging adds the actor output-layer mean |W| (init ≈ 0.005) and the mean |action|; this does not change training.
+
+**Why (coordinator decision, option A):** with a fixed σ = 0.05 over 29 dimensions, a mean shift of about 2e-4 per dimension already moves log π by about 0.02, so the probability ratio leaves the ±2% band after the first minibatch (the 34% clip fraction at iteration 1 of E1-r1 confirms it). Clip 0.02 therefore caps the policy at roughly 1e-4 to 1e-3 action change per iteration and effectively freezes it. The paper's 0.02 was paired with its own hand-set Σ, whose value is not reported; with MimicKit's σ = 0.05 the paper value does not transfer. D saturation (1.0/1.0) in E1-r1 was a consequence of the frozen policy, not its cause. Recorded as a necessary deviation in `docs/deviations.md`.
+
+**Expected:** within ~100–200 iterations the actor output-layer |W| moves away from 0.005 and episode length starts to rise; once the policy moves, D accuracy drops below 1.0 and the style reward recovers. Checks at ~100 and ~300 iterations. **Stop rule:** if episode length is still flat after ~400 iterations, stop and report (no other change on our own; option B would be next). Pass criterion unchanged (spec §7 E1).
+
+**E1-r2 result (stopped at iteration 410 by the stop rule, ~23 min; last checkpoint `model_400.pt`): policy moves, but episode length stays flat.**
+
+| Iteration | Style reward | D acc demo/agent | D loss | Grad penalty | Episode length | Clip fraction | Approx KL | Output-layer mean abs(W) |
+|-----------|--------------|------------------|--------|--------------|----------------|---------------|-----------|-----------------------|
+| 1 | 0.757 | 0.97 / 0.54 | 1.459 | 0.0117 | 29.7 | 0.015 | 0.0020 | 0.00499 |
+| 100 | 0.116 | 1.00 / 1.00 | 0.154 | 0.0234 | 41.8 | 0.095 | 0.0070 | 0.00548 |
+| 200 | 0.096 | 1.00 / 1.00 | 0.142 | 0.0223 | 42.4 | 0.093 | 0.0070 | 0.00629 |
+| 300 | 0.098 | 1.00 / 1.00 | 0.144 | 0.0228 | 42.7 | 0.092 | 0.0072 | 0.00721 |
+| 400 | 0.099 | 1.00 / 1.00 | 0.158 | 0.0247 | 42.5 | 0.098 | 0.0072 | 0.00820 |
+
+- Mean episode length: 41.7 steps over iterations 1–100, 42.4 over 301–400. Iteration time 3.1–3.5 s, 1.64 GiB, no NaNs.
+- The policy does move now: output-layer weights grow steadily (+64% by iteration 400), clip fraction ~0.1 and KL ~0.007 are healthy. The style reward stopped falling (~0.10, vs. 0.06 in E1-r1) and D loss and gradient penalty rise slowly, so D's task is getting slightly harder. But the movement is too slow to change behavior within 400 iterations.
+- Evaluation of `model_400.pt` (64 episodes): survival 0%, mean episode 0.81 s, D accuracy 1.00 / 1.00.
+- **New finding, action parameterization:** MimicKit's policy acts in a *normalized* action space: target = a × 1.4 × max(abs(joint limit)) per joint (its `_build_action_bounds_pos` and action normalizer). Its σ = 0.05 therefore means about 0.16 rad of exploration per joint (median over the G1's 29 joints). We copied σ = 0.05 but act in mjlab units, target = default + a × `G1_ACTION_SCALE` (0.25 × effort / stiffness), so our σ is only about 0.022 rad (median): **about 7× less exploration** (11× at the knee), and each unit of policy output moves the joints about 7× less. This likely explains why the policy learns so slowly even with clip 0.2.
+- Stopped per the stop rule; no other change made. Decision: option D1 (E1-r3 below).
+
+### E1-r3: single-clip imitation, MimicKit action parameterization (logged 2026-12-04, before launch)
+
+**Single change vs. E1-r2:** action parameterization D1 (`--action-param mimickit`, now the default). PD target per joint `q_tgt = a · 1.4 · max(|q_low|, |q_high|)`, zero-centered (no default-pose offset), with the model's hard joint ranges (XML `jnt_range`, not mjlab's 0.9 soft limits). σ = 0.05 stays, now in this normalized space. Everything else as E1-r2: clip 0.2, `walk1_subject5`, `w_G = 0`, γ = 0.95, variant `paper`, 4096 envs × 32 steps, SGD momentum 0.9 with lrs 1e-4 / 1e-4 / 2.5e-4, TF32, checkpoints every 200. Output `results/e1_r3/`.
+
+**Why (coordinator decision, option D1):** the paper defines actions as PD target joint positions without an offset, and a σ copied from MimicKit only has meaning in MimicKit's action units. D2 (rescaling σ only) would fix the exploration size but not the joint displacement per unit of policy output. Recorded in `docs/deviations.md`.
+
+**Per-joint scale (1.4 · max|limit|, rad) and resulting σ in rad:** hips pitch/roll/yaw 4.03 / 4.15 / 3.86 (σ 0.20 / 0.21 / 0.19); knee 4.03 (0.20); ankle pitch/roll 1.22 / 0.37 (0.061 / 0.018); waist yaw/roll/pitch 3.67 / 0.73 / 0.73 (0.18 / 0.036 / 0.036); shoulder pitch/roll/yaw 4.33 / 3.15 / 3.67 (0.22 / 0.16 / 0.18); elbow 2.93 (0.15); wrist roll/pitch/yaw 2.76 / 2.26 / 2.26 (0.14 / 0.11 / 0.11). Median σ 0.16 rad vs. 0.022 rad before. Note: with the near-zero initial policy output, the initial target pose is the all-zero pose (straight legs), as in MimicKit.
+
+**Cheap validation (~150 iterations), pass signal:** episode length clearly rising (mean > 60 steps by iteration 150) or D accuracy on agent samples dropping below 1.0. If it passes, the same run continues to the E1 pass criterion or ~3 h (3600 iterations), then evaluation and video. If it fails, stop and report.
+
+**E1-r3 validation at iteration 150: passed** (D accuracy on agent samples 0.97–0.99 from iteration 2 on; episode length rising 41.7 → 51.2 steps). Continuing the same run.
+
+| Iteration | Style reward | D acc demo/agent | D loss | Grad penalty | Episode length | Clip fraction | Approx KL | Output-layer mean abs(W) |
+|-----------|--------------|------------------|--------|--------------|----------------|---------------|-----------|-----------------------|
+| 1 | 0.773 | 0.96 / 0.62 | 1.325 | 0.0135 | 29.0 | 0.031 | 0.0035 | 0.00499 |
+| 10 | 0.211 | 1.00 / 0.99 | 0.236 | 0.0287 | 41.7 | 0.223 | 0.0181 | 0.00499 |
+| 50 | 0.434 | 1.00 / 0.99 | 0.356 | 0.0389 | 43.8 | 0.179 | 0.0130 | 0.00520 |
+| 100 | 0.409 | 1.00 / 0.99 | 0.622 | 0.0584 | 46.1 | 0.113 | 0.0084 | 0.00558 |
+| 150 | 0.356 | 1.00 / 0.99 | 0.641 | 0.0595 | 51.2 | 0.065 | 0.0059 | 0.00595 |
+
+Unlike E1-r1/r2 the style reward recovers (0.18 → 0.43 by iteration 60) and D loss rises from 0.24 to 0.64: D can no longer separate the two distributions easily.
+
+**E1-r3 result at ~3 h (iteration 2800; the run keeps going to 3600 in the background, `model_final.pt` will appear at the end).** From iteration ~2650 on, iterations slowed from ~3.3 s to 6.5–8 s because fork B's SuperMimic jobs share the GPU.
+
+Training curve (32-step rollouts, stochastic policy):
+
+| Iteration | Style reward | D acc demo/agent | D loss | Grad penalty | Episode length (steps) | Terminations per iteration |
+|-----------|--------------|------------------|--------|--------------|------------------------|----------------------------|
+| 150 | 0.356 | 1.00 / 0.99 | 0.641 | 0.0595 | 51 | 2584 |
+| 360 | 0.265 | 1.00 / 0.99 | 0.467 | 0.0508 | 66 | 2021 |
+| 561 | 0.250 | 1.00 / 1.00 | 0.412 | 0.0454 | 136 | 881 |
+| 762 | 0.231 | 1.00 / 1.00 | 0.385 | 0.0433 | 187 | 671 |
+| 1008 | 0.225 | 1.00 / 1.00 | 0.368 | 0.0420 | 268 | 333 |
+| 1498 | 0.210 | 1.00 / 1.00 | 0.344 | 0.0427 | 299 | 317 |
+| 2004 | 0.183 | 1.00 / 1.00 | 0.333 | 0.0433 | 250 | 431 |
+| 2499 | 0.182 | 1.00 / 1.00 | 0.321 | 0.0428 | 324 | 223 |
+| 2800 | 0.17 | 1.00 / 1.00 | 0.32 | 0.043 | ~300–360 | ~200–280 |
+
+Deterministic evaluation (policy mean, 256 episodes of 10 s from RSI states):
+
+| Checkpoint | Survival (full 10 s) | Mean episode | D acc on agent / demo |
+|------------|----------------------|--------------|-----------------------|
+| 800 | 61.7% | 7.32 s | 0.014 / 1.00 (64 eps) |
+| 1200 | 69.9% | 7.99 s | 0.014 / 1.00 (64 eps) |
+| 1600 | 39.1% | 6.59 s | 0.016 / 1.00 |
+| 2000 | 27.3% | 5.78 s | — |
+| **2400** | **73.0%** | **8.09 s** | 0.008 / 1.00 |
+| 2800 | 53.5% | 7.54 s | 0.012 / 1.00 |
+
+- **The policy learned to walk in the clip's style:** from ~0.8 s (E1-r1/r2) to 73% of 10 s episodes survived at the best checkpoint. Video of `model_2400.pt`: `results/e1_r3/play_model_2400.mp4` (20 s, upright walking).
+- **D is not collapsed on the actual policy motion:** on deterministic rollouts D classifies only ~1% of policy transitions as policy (it scores them like data), while training-time accuracy ≈ 1.0 comes from the σ = 0.05 exploration noise, which makes noisy transitions easy to spot. The style reward (~0.17–0.25) never fell to 0.
+- **Pass criterion only partly met:** 10 s episodes are walked without falling in up to 73% of RSI starts, but survival oscillates strongly between checkpoints (27–73%), so the policy is not yet reliably at 100%. Failures are spread uniformly over the clip (512-episode breakdown by RSI start time: 20–65% failure per 20 s window at iteration 2800; median time-to-fall 5.4 s), i.e., general robustness rather than one bad segment.
+- Other metrics at iteration 2400: joint-velocity smoothness 0.22, upper-body amplitude 0.43 rad.
+
 
 ---
 
@@ -134,8 +247,121 @@ No training yet (the GPU needs a reboot first).
 | 回放池写入 | 每轮随机取 4096 条转移写入容量 1e5 的回放池 | 论文：每轮 4096 个样本、回放池 1e5（约 25 轮历史） |
 | 任务 reward 尺度 | `scale_rewards_by_dt=False` | 公式 11 取值在 [0, 1]，与公式 7 同一尺度 |
 | 优化器 | 带动量 0.9 的 SGD；actor 1e-4，critic 1e-4，判别器 2.5e-4；固定 σ = 0.05 | 取自 MimicKit 的 GPU 规模参数（spec §6.2） |
-| PPO 裁剪 | 0.02（论文） | **冒烟测试显示裁剪比例约 0.95**：σ = 0.05、动作 29 维时，第一个 minibatch 之后几乎所有样本的比值都超出 ±2% 的范围。第一次 E1 训练保持 0.02，如果学习停滞，再与 0.2（MimicKit）对比 |
+| PPO 裁剪 | 0.02（论文）→ **从 E1-r2 起改为 0.2**（见 E1-r1/E1-r2） | **冒烟测试显示裁剪比例约 0.95**：σ = 0.05、动作 29 维时，第一个 minibatch 之后几乎所有样本的比值都超出 ±2% 的范围。第一次 E1 训练保持 0.02，如果学习停滞，再与 0.2（MimicKit）对比 |
 
 ## 训练轮次
 
-尚未训练（需要先重启机器修复 GPU）。
+### E1-r1：单片段模仿（2026-12-04 启动前登记）
+
+| 设置 | 取值 |
+|------|------|
+| 运行名 / 输出 | `e1_r1` → `results/e1_r1/`（日志 `train.log`，TensorBoard `tb/`，每 200 轮保存 checkpoint） |
+| 片段 | `walk1_subject5`（261 秒，中位速度 0.86 m/s） |
+| Reward | `w_G = 0`，`w_S = 1`（只有风格 reward），γ = 0.95（表 4，单片段模仿） |
+| 变体 | `paper`：LSGAN（公式 6）、风格 reward 公式 7、只在数据集样本上加梯度惩罚、`w_gp = 10`、Φ 带根节点倾斜（82 维） |
+| PPO | 裁剪 **0.02**（论文），GAE λ = 0.95，5 轮 × 4 个 minibatch，不做梯度裁剪，优势归一化 |
+| 优化器 | 带动量 0.9 的 SGD；actor 1e-4，critic 1e-4，判别器 2.5e-4；固定 σ = 0.05 |
+| 判别器 | 每步用 K = 4096 条数据集样本 + 4096 条回放样本，每轮 `样本数 / K` 步；回放池 1e5，每轮写入 4096 条 |
+| 环境 / rollout | 4096 个环境 × 32 步 = 每轮 13.1 万样本（如果试跑发现显存或吞吐有问题再减少） |
+| 精度 | 开启 TF32 矩阵乘法 |
+| 预算 | 3600 轮 ≈ 3 小时（根据试跑结果） |
+| 试跑（20 轮，4096 个环境） | 每轮 3.0 秒，GPU 显存峰值 1.64 GiB。判别器在 2 轮内就把两种分布分开（准确率 demo/agent 1.00/0.96 到 1.00），风格 reward 从 0.76 降到 0.11，episode 长度停在约 42 步（0.84 秒），裁剪比例约 0.38。约 200 轮时检查：如果风格 reward 仍接近 0 且 episode 长度不涨，就停下来做决定（每轮 32 步、学习率 2.5e-4 的判别器更新，相比论文约 16 步、1e-5 可能过强） |
+| 预期 | episode 长度从约 1 秒（未训练时摔倒）上升到 10 秒上限；风格 reward 从约 0.75 上升；判别器准确率明显低于 1.0 |
+| 通过标准（spec §7 E1） | G1 以片段的风格连续行走满 10 秒不摔倒；判别器准确率明显低于 100%（没有塌缩） |
+| 危险信号 | 判别器准确率趋于 1.0 且风格 reward 趋于 0；约 500 轮后裁剪比例约为 1 且 episode 长度不涨（此时改用裁剪 0.2 重新启动，并记录为偏离）；出现 NaN |
+
+**E1-r1 结果（在第 218 轮停止，约 13 分钟；最后的 checkpoint 是 `model_200.pt`）：危险信号，策略停留在初始化状态。**
+
+| 迭代 | 风格 reward | 判别器准确率 demo/agent | 判别器损失 | 梯度惩罚 | episode 长度（步） | 裁剪比例 |
+|------|-------------|------------------------|-----------|----------|-------------------|----------|
+| 1 | 0.757 | 0.97 / 0.53 | 1.459 | 0.0117 | 29.7 | 0.34 |
+| 25 | 0.099 | 1.00 / 1.00 | 0.194 | 0.0283 | 41.8 | 0.52 |
+| 50 | 0.084 | 1.00 / 1.00 | 0.160 | 0.0238 | 41.6 | 0.53 |
+| 100 | 0.072 | 1.00 / 1.00 | 0.131 | 0.0199 | 41.6 | 0.44 |
+| 150 | 0.068 | 1.00 / 1.00 | 0.114 | 0.0177 | 42.0 | 0.46 |
+| 200 | 0.062 | 1.00 / 1.00 | 0.103 | 0.0161 | 41.7 | 0.31 |
+
+- 每轮 3.0 到 4.2 秒，GPU 显存峰值 1.64 GiB。没有出现 NaN。
+- 评估 `model_200.pt`（64 个确定性 episode）：生存比例 0%，平均 episode 0.79 秒，判别器准确率 1.00 / 1.00。
+- **诊断：** 策略完全没有离开初始化状态。actor 输出层权重的平均绝对值为 0.00511，与初始化时相同（均匀分布 ±0.01 → 0.005）；平均动作为 0.019，小于固定的 σ = 0.05。机器人保持默认姿态，从 RSI 采样到的走路状态直接摔倒。判别器把数据分开是结果，而不是原因。
+- **可能的原因：** 策略的更新步长。σ = 0.05、动作 29 维时对数概率非常敏感，约 40% 的样本超出裁剪 0.02 的 ±2% 范围，剩下的梯度在 SGD 1e-4 下也很小。MimicKit 的 GPU 配置用的是裁剪 0.2，每轮 40 步、每步 16384 个样本的 actor 更新（我们是 20 步、每步 32768 个样本）。
+- 这超出了事先约定的裁剪回退条件（那个条件假设判别器没有塌缩），所以没有重新启动。决定：方案 A（见下面的 E1-r2）。
+
+### E1-r2：单片段模仿，PPO 裁剪 0.2（2026-12-04 启动前登记）
+
+**相对 E1-r1 只改一处：** PPO 裁剪阈值 0.02 → **0.2**。其余完全相同（片段 `walk1_subject5`，`w_G = 0`，γ = 0.95，变体 `paper`，4096 个环境 × 32 步，带动量 0.9 的 SGD，学习率 1e-4 / 1e-4 / 2.5e-4，σ = 0.05，TF32，预算 3600 轮，每 200 轮保存 checkpoint）。输出在 `results/e1_r2/`。日志里新增 actor 输出层权重的平均绝对值（初始化时约 0.005）和平均动作幅度；这不改变训练过程。
+
+**原因（协调者决定，方案 A）：** 固定 σ = 0.05、动作 29 维时，每一维均值只要移动约 2e-4，log π 就会变化约 0.02，所以第一个 minibatch 之后比值就超出 ±2% 的范围（E1-r1 第 1 轮 34% 的裁剪比例印证了这一点）。因此裁剪 0.02 把策略每轮的动作变化限制在大约 1e-4 到 1e-3，实际上把策略冻结了。论文的 0.02 是和它自己人工设定的 Σ 搭配使用的，而这个 Σ 的值论文没有给出；换成 MimicKit 的 σ = 0.05 之后，论文的值不能直接沿用。E1-r1 中判别器饱和（1.0/1.0）是策略被冻结的结果，而不是原因。已作为必要偏离写入 `docs/deviations.md`。
+
+**预期：** 大约 100 到 200 轮内，actor 输出层的 |W| 开始偏离 0.005，episode 长度开始上升；策略动起来之后，判别器准确率降到 1.0 以下，风格 reward 回升。在约 100 轮和约 300 轮时检查。**停止规则：** 如果约 400 轮后 episode 长度仍然不涨，就停止并上报（不自行做其他改动；下一步考虑方案 B）。通过标准不变（spec §7 E1）。
+
+**E1-r2 结果（按停止规则在第 410 轮停止，约 23 分钟；最后的 checkpoint 是 `model_400.pt`）：策略在动，但 episode 长度没有变化。**
+
+| 迭代 | 风格 reward | 判别器准确率 demo/agent | 判别器损失 | 梯度惩罚 | episode 长度 | 裁剪比例 | 近似 KL | 输出层权重平均绝对值 |
+|------|-------------|------------------------|-----------|----------|--------------|----------|---------|-------------------|
+| 1 | 0.757 | 0.97 / 0.54 | 1.459 | 0.0117 | 29.7 | 0.015 | 0.0020 | 0.00499 |
+| 100 | 0.116 | 1.00 / 1.00 | 0.154 | 0.0234 | 41.8 | 0.095 | 0.0070 | 0.00548 |
+| 200 | 0.096 | 1.00 / 1.00 | 0.142 | 0.0223 | 42.4 | 0.093 | 0.0070 | 0.00629 |
+| 300 | 0.098 | 1.00 / 1.00 | 0.144 | 0.0228 | 42.7 | 0.092 | 0.0072 | 0.00721 |
+| 400 | 0.099 | 1.00 / 1.00 | 0.158 | 0.0247 | 42.5 | 0.098 | 0.0072 | 0.00820 |
+
+- 平均 episode 长度：第 1 到 100 轮为 41.7 步，第 301 到 400 轮为 42.4 步。每轮 3.1 到 3.5 秒，显存 1.64 GiB，没有 NaN。
+- 策略现在确实在动：输出层权重稳步增大（到第 400 轮增加了 64%），裁剪比例约 0.1、KL 约 0.007，都在健康范围。风格 reward 不再下降（约 0.10，E1-r1 是 0.06），判别器损失和梯度惩罚缓慢上升，说明判别器的任务在稍微变难。但策略变化太慢，400 轮内行为没有改变。
+- 评估 `model_400.pt`（64 个 episode）：生存比例 0%，平均 episode 0.81 秒，判别器准确率 1.00 / 1.00。
+- **新发现：动作参数化方式。** MimicKit 的策略在*归一化的*动作空间中输出：每个关节的目标值 = a × 1.4 × 关节限位的最大绝对值（见它的 `_build_action_bounds_pos` 和动作归一化器）。因此它的 σ = 0.05 对应每个关节约 0.16 rad 的探索噪声（G1 的 29 个关节取中位数）。我们照搬了 σ = 0.05，但动作用的是 mjlab 的单位，目标值 = 默认姿态 + a × `G1_ACTION_SCALE`（0.25 × 力矩上限 / 刚度），所以我们的 σ 只有约 0.022 rad（中位数）：**探索幅度小了约 7 倍**（膝关节小 11 倍），策略输出每变化一个单位，关节的移动也小了约 7 倍。这很可能是即使裁剪改成 0.2，策略仍然学得这么慢的原因。
+- 按停止规则停止；没有做其他改动。决定：方案 D1（见下面的 E1-r3）。
+
+### E1-r3：单片段模仿，MimicKit 的动作参数化（2026-12-04 启动前登记）
+
+**相对 E1-r2 只改一处：** 动作参数化改为 D1（`--action-param mimickit`，现在是默认值）。每个关节的 PD 目标 `q_tgt = a · 1.4 · max(|q_low|, |q_high|)`，以零为中心（不加默认姿态偏移），关节范围用模型的硬限位（XML 的 `jnt_range`，而不是 mjlab 打 0.9 折的软限位）。σ = 0.05 不变，但现在定义在这个归一化空间里。其余与 E1-r2 相同：裁剪 0.2，`walk1_subject5`，`w_G = 0`，γ = 0.95，变体 `paper`，4096 个环境 × 32 步，带动量 0.9 的 SGD，学习率 1e-4 / 1e-4 / 2.5e-4，TF32，每 200 轮保存 checkpoint。输出在 `results/e1_r3/`。
+
+**原因（协调者决定，方案 D1）：** 论文把动作定义为不带偏移的 PD 目标关节角，而从 MimicKit 照搬的 σ 只有在 MimicKit 的动作单位下才有意义。D2（只缩放 σ）能修正探索幅度，但修正不了策略输出每变化一个单位时关节的移动量。已记录到 `docs/deviations.md`。
+
+**各关节的缩放系数（1.4 · max|限位|，rad）和对应的 σ（rad）：** 髋 pitch/roll/yaw 4.03 / 4.15 / 3.86（σ 0.20 / 0.21 / 0.19）；膝 4.03（0.20）；踝 pitch/roll 1.22 / 0.37（0.061 / 0.018）；腰 yaw/roll/pitch 3.67 / 0.73 / 0.73（0.18 / 0.036 / 0.036）；肩 pitch/roll/yaw 4.33 / 3.15 / 3.67（0.22 / 0.16 / 0.18）；肘 2.93（0.15）；腕 roll/pitch/yaw 2.76 / 2.26 / 2.26（0.14 / 0.11 / 0.11）。σ 的中位数为 0.16 rad，之前是 0.022 rad。注意：初始策略输出接近零，所以初始目标姿态是全零姿态（腿伸直），这和 MimicKit 一样。
+
+**低成本验证（约 150 轮）的通过信号：** episode 长度明显上升（到第 150 轮平均超过 60 步），或者判别器在策略样本上的准确率降到 1.0 以下。如果通过，同一次运行继续跑到 E1 通过标准或约 3 小时（3600 轮），然后做评估和视频。如果不通过，停止并上报。
+
+**E1-r3 在第 150 轮的验证：通过**（判别器对策略样本的准确率从第 2 轮起为 0.97 到 0.99；episode 长度从 41.7 涨到 51.2 步）。同一次运行继续进行。
+
+| 迭代 | 风格 reward | 判别器准确率 demo/agent | 判别器损失 | 梯度惩罚 | episode 长度 | 裁剪比例 | 近似 KL | 输出层权重平均绝对值 |
+|------|-------------|------------------------|-----------|----------|--------------|----------|---------|-------------------|
+| 1 | 0.773 | 0.96 / 0.62 | 1.325 | 0.0135 | 29.0 | 0.031 | 0.0035 | 0.00499 |
+| 10 | 0.211 | 1.00 / 0.99 | 0.236 | 0.0287 | 41.7 | 0.223 | 0.0181 | 0.00499 |
+| 50 | 0.434 | 1.00 / 0.99 | 0.356 | 0.0389 | 43.8 | 0.179 | 0.0130 | 0.00520 |
+| 100 | 0.409 | 1.00 / 0.99 | 0.622 | 0.0584 | 46.1 | 0.113 | 0.0084 | 0.00558 |
+| 150 | 0.356 | 1.00 / 0.99 | 0.641 | 0.0595 | 51.2 | 0.065 | 0.0059 | 0.00595 |
+
+与 E1-r1/r2 不同，风格 reward 回升了（到第 60 轮从 0.18 升到 0.43），判别器损失从 0.24 升到 0.64：判别器已经不能轻易分开两种分布。
+
+**E1-r3 在约 3 小时时的结果（第 2800 轮；训练继续在后台跑到 3600 轮，结束时会生成 `model_final.pt`）。** 从约第 2650 轮起，因为 fork B 的 SuperMimic 任务共用 GPU，每轮从约 3.3 秒变慢到 6.5 到 8 秒。
+
+训练曲线（每次 rollout 32 步，随机策略）：
+
+| 迭代 | 风格 reward | 判别器准确率 demo/agent | 判别器损失 | 梯度惩罚 | episode 长度（步） | 每轮终止次数 |
+|------|-------------|------------------------|-----------|----------|-------------------|-------------|
+| 150 | 0.356 | 1.00 / 0.99 | 0.641 | 0.0595 | 51 | 2584 |
+| 360 | 0.265 | 1.00 / 0.99 | 0.467 | 0.0508 | 66 | 2021 |
+| 561 | 0.250 | 1.00 / 1.00 | 0.412 | 0.0454 | 136 | 881 |
+| 762 | 0.231 | 1.00 / 1.00 | 0.385 | 0.0433 | 187 | 671 |
+| 1008 | 0.225 | 1.00 / 1.00 | 0.368 | 0.0420 | 268 | 333 |
+| 1498 | 0.210 | 1.00 / 1.00 | 0.344 | 0.0427 | 299 | 317 |
+| 2004 | 0.183 | 1.00 / 1.00 | 0.333 | 0.0433 | 250 | 431 |
+| 2499 | 0.182 | 1.00 / 1.00 | 0.321 | 0.0428 | 324 | 223 |
+| 2800 | 0.17 | 1.00 / 1.00 | 0.32 | 0.043 | 约 300 到 360 | 约 200 到 280 |
+
+确定性评估（策略均值，从 RSI 状态开始的 256 个 10 秒 episode）：
+
+| Checkpoint | 生存比例（满 10 秒） | 平均 episode | 判别器对策略 / 数据的准确率 |
+|------------|---------------------|--------------|--------------------------|
+| 800 | 61.7% | 7.32 秒 | 0.014 / 1.00（64 个 episode） |
+| 1200 | 69.9% | 7.99 秒 | 0.014 / 1.00（64 个 episode） |
+| 1600 | 39.1% | 6.59 秒 | 0.016 / 1.00 |
+| 2000 | 27.3% | 5.78 秒 | — |
+| **2400** | **73.0%** | **8.09 秒** | 0.008 / 1.00 |
+| 2800 | 53.5% | 7.54 秒 | 0.012 / 1.00 |
+
+- **策略学会了以片段的风格行走：** 从 E1-r1/r2 的约 0.8 秒，提升到最好的 checkpoint 有 73% 的 episode 撑满 10 秒。`model_2400.pt` 的视频：`results/e1_r3/play_model_2400.mp4`（20 秒，直立行走）。
+- **在策略的实际动作上，判别器没有塌缩：** 在确定性 rollout 上，判别器只把约 1% 的策略转移判为策略（其余都打出了像数据的分数）；训练时准确率约为 1.0，是因为 σ = 0.05 的探索噪声让带噪声的转移很容易被识破。风格 reward（约 0.17 到 0.25）从未降到 0。
+- **通过标准只部分达到：** 最多有 73% 的 RSI 起点能走满 10 秒不摔倒，但不同 checkpoint 之间生存比例波动很大（27% 到 73%），策略还不能稳定达到 100%。失败均匀分布在整段片段中（第 2800 轮按 RSI 起始时间统计 512 个 episode：每 20 秒一段的失败率在 20% 到 65% 之间；摔倒时间中位数 5.4 秒），说明是整体稳定性问题，而不是某一段数据有问题。
+- 第 2400 轮的其他指标：关节速度平滑度 0.22，上半身幅度 0.43 rad。
+

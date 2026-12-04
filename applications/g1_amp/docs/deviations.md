@@ -25,6 +25,8 @@ Every difference between the AMP paper (Peng et al., 2021), the authors' current
 | Samples per iteration | 4096 | `num_envs × 32` (131k at 4096 envs) | GPU simulation |
 | Step sizes | 2e-6 to 1e-4 (SGD) | Actor 1e-4, critic 1e-4, D 2.5e-4 (SGD, momentum 0.9) | Paper values were tuned for 4096-sample batches |
 | Target speed | 1–5 m/s | 0.5–2.0 m/s | G1 capability and LAFAN1 speed range |
+| PPO clip threshold | 0.02 (Table 4) | **0.2** (from E1-r2; MimicKit also uses 0.2) | The paper's 0.02 was paired with its own hand-set Σ (value not reported). With σ = 0.05 over 29 dims, a mean shift of ~2e-4 per dim moves log π by ~0.02, so clip 0.02 froze the policy in E1-r1 (output-layer weights unchanged after 200 iterations) |
+| Action parameterization | PD target joint positions (§6.1), Σ hand-set (value not reported) | **MimicKit's**: zero-centered `q_tgt = a · 1.4 · max(abs(q_low), abs(q_high))` per joint (hard XML limits), σ = 0.05 in that space (from E1-r3; `--action-param mjlab` keeps mjlab's `default + a · 0.25 · effort / stiffness`) | A σ copied from MimicKit only has meaning in MimicKit's action units. In mjlab units σ = 0.05 was ~7× smaller in rad (median 0.022 vs. 0.16) and each unit of policy output moved the joints ~7× less; E1-r1/r2 stalled |
 | Motion data | Public mocap + custom + keyframed clips | LAFAN1 G1 retargeting (E1: 1 clip, E2: 16 walk/run clips) | Licensing; sprint clips excluded (p90 3.0–3.3 m/s) |
 
 ## 3. Choices the Paper Leaves Open
@@ -36,7 +38,7 @@ Every difference between the AMP paper (Peng et al., 2021), the authors' current
 | Normalizer update timing | After the iteration's style rewards, before the D update | `r_S` uses the same D statistics D was trained with |
 | Policy/value input normalization | Running mean/std, updated after PPO | Rollout log-probs and values stay consistent with the update |
 | Policy observation | §6.1 link state in the heading frame (447) + goal (3); no explicit root height | Follows the paper text; root height is in DeepMimic's code but not the text |
-| Fixed σ | 0.05 for every action dimension | MimicKit's G1 value; the paper only says "manually specified" |
+| Fixed σ | 0.05 for every action dimension, in MimicKit's normalized action space | MimicKit's G1 value; the paper only says "manually specified" |
 | PPO epochs / minibatches | 5 epochs × 4 minibatches | Not given in the paper |
 | D steps per iteration | `samples / K` with K = 4096 | Not given at GPU scale |
 | Replay buffer input | 4096 random transitions per iteration, capacity 1e5 | Keeps the paper's ~25 iterations of history |
@@ -53,7 +55,7 @@ Every difference between the AMP paper (Peng et al., 2021), the authors' current
 
 | Issue | Status |
 |-------|--------|
-| PPO clip 0.02 (paper) | Smoke runs show a clip fraction of about 0.95. Kept as default; compare with 0.2 if E1 stalls |
+| PPO clip 0.02 (paper) | Froze the policy in E1-r1; replaced by 0.2 from E1-r2 (section 2) |
 | No root height in the policy observation | Height is implicit in the foot positions on flat ground; revisit if balance is poor |
 
 ---
@@ -85,6 +87,8 @@ Every difference between the AMP paper (Peng et al., 2021), the authors' current
 | 每轮样本数 | 4096 | `环境数 × 32`（4096 个环境时约 13.1 万） | GPU 仿真 |
 | 步长 | 2e-6 到 1e-4（SGD） | actor 1e-4，critic 1e-4，判别器 2.5e-4（带动量 0.9 的 SGD） | 论文的值是按 4096 样本的 batch 调的 |
 | 目标速度 | 1 到 5 m/s | 0.5 到 2.0 m/s | G1 的能力和 LAFAN1 的速度范围 |
+| PPO 裁剪阈值 | 0.02（表 4） | **0.2**（从 E1-r2 起；MimicKit 也用 0.2） | 论文的 0.02 是和它自己人工设定的 Σ 搭配的（论文没给出具体值）。σ = 0.05、动作 29 维时，每维均值移动约 2e-4 就会让 log π 变化约 0.02，所以在 E1-r1 中裁剪 0.02 把策略冻结了（200 轮后输出层权重没有变化） |
+| 动作参数化 | PD 目标关节角（§6.1），Σ 人工设定（论文没给出具体值） | **采用 MimicKit 的方式**：以零为中心，每个关节 `q_tgt = a · 1.4 · max(abs(q_low), abs(q_high))`（XML 硬限位），σ = 0.05 定义在这个空间里（从 E1-r3 起；`--action-param mjlab` 保留 mjlab 的 `默认姿态 + a · 0.25 · 力矩上限 / 刚度`） | 从 MimicKit 照搬的 σ 只有在 MimicKit 的动作单位下才有意义。在 mjlab 的单位下，σ = 0.05 折算成关节角小了约 7 倍（中位数 0.022 对 0.16 rad），策略输出每变化一个单位，关节的移动也小约 7 倍；E1-r1/r2 因此停滞 |
 | 动作数据 | 公开动捕 + 自录 + 手工关键帧片段 | LAFAN1 的 G1 重定向数据（E1：1 段，E2：16 段走和跑） | 许可原因；不用冲刺片段（p90 为 3.0 到 3.3 m/s） |
 
 ## 3. 论文没有规定、由我们决定的部分
@@ -96,7 +100,7 @@ Every difference between the AMP paper (Peng et al., 2021), the authors' current
 | 归一化器更新时机 | 本轮风格 reward 算完之后、判别器更新之前 | 保证 `r_S` 用的统计量与判别器训练时一致 |
 | 策略 / 价值网络输入归一化 | 滑动均值/方差，在 PPO 之后更新 | 让 rollout 的对数概率和价值估计与更新时一致 |
 | 策略观测 | §6.1 朝向坐标系下的连杆状态（447 维）+ 目标（3 维）；不显式加入根节点高度 | 按论文正文；根节点高度在 DeepMimic 代码里有，但正文没有 |
-| 固定 σ | 每个动作维度都取 0.05 | MimicKit 的 G1 取值；论文只说“人工设定” |
+| 固定 σ | 每个动作维度都取 0.05，定义在 MimicKit 的归一化动作空间中 | MimicKit 的 G1 取值；论文只说“人工设定” |
 | PPO 轮数 / minibatch | 5 轮 × 4 个 minibatch | 论文没给 |
 | 每轮判别器更新次数 | `样本数 / K`，K = 4096 | 论文没给 GPU 规模下的值 |
 | 回放池写入 | 每轮随机写入 4096 条转移，容量 1e5 | 保持论文约 25 轮的历史 |
@@ -113,5 +117,5 @@ Every difference between the AMP paper (Peng et al., 2021), the authors' current
 
 | 问题 | 状态 |
 |------|------|
-| PPO 裁剪阈值 0.02（论文） | 冒烟测试中裁剪比例约 0.95。保留为默认值；如果 E1 学习停滞，再与 0.2 对比 |
+| PPO 裁剪阈值 0.02（论文） | 在 E1-r1 中冻结了策略；从 E1-r2 起改为 0.2（见第 2 节） |
 | 策略观测中没有根节点高度 | 在平地上，脚的位置已经隐含了高度；如果平衡表现差再考虑 |

@@ -149,7 +149,8 @@ def main(args: EvalArgs) -> dict:
   run_cfg = json.loads(cfg_file.read_text()) if cfg_file.exists() else {}
   experiment = args.experiment or run_cfg.get("experiment", "e2")
   variant = args.variant or run_cfg.get("variant", sd["cfg"].get("variant", "paper"))
-  env, lib = make_env(experiment, variant, args.num_envs, args.device)
+  # Runs logged before E1-r3 have no action_param and used the mjlab parameterization.
+  env, lib = make_env(experiment, variant, args.num_envs, args.device, action_param=run_cfg.get("action_param", "mjlab"))
   obs, _ = env.reset()
   actor, disc = load_networks(sd, obs["policy"].shape[1], obs["amp"].shape[1], env.action_manager.total_action_dim, args.device)
   episodes = record_episodes(env, actor)

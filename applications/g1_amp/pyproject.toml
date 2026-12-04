@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "g1-amp"
+version = "0.1.0"
+description = "Paper-faithful AMP (Adversarial Motion Priors, Peng et al. 2021) reproduction on Unitree G1 in mjlab"
+requires-python = ">=3.11"
+dependencies = [
+    "mjlab>=1.4.0",
+    "mujoco>=3.8.0",
+    "mujoco-warp>=3.8.0",
+    "torch>=2.7.0",
+    "numpy",
+    "tyro>=1.0.1",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: needs a mujoco-warp simulation (CPU compile takes ~1 min the first time)"]

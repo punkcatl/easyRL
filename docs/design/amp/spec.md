@@ -58,7 +58,8 @@ The paper trained each policy with 100–300M samples, about 30–140 h on 16 CP
 |--------|-------|-------------------|
 | Character | 34-DoF humanoid with spherical joints | Unitree G1, 29 hinge joints (mjlab asset zoo) |
 | Joint rotation in Φ | 6D normal-tangent per spherical joint | Joint angle per hinge (a hinge has one DoF, so the angle is the exact local rotation) |
-| End-effectors in Φ | hands, feet | `left/right_ankle_roll_link`, `left/right_wrist_yaw_link`, plus `head_link`, matching MimicKit's G1 key bodies |
+| End-effectors in Φ | hands, feet | `left/right_ankle_roll_link`, `left/right_wrist_yaw_link` (mjlab's G1 model has no `head_link`, so MimicKit's fifth key body is dropped; this matches the paper's "hands and feet") |
+| Root rotation in Φ | "local rotation of each joint", with the root designated as the pelvis | Root tilt (6D normal-tangent of the pelvis rotation in the heading frame) **on** by default: the pelvis is the root free joint, so its local rotation is part of "each joint". Root height **off** (not in the §5.3 list). `variant=mimickit` turns both on |
 | Simulator | Custom, CPU | mjlab 1.4.0 on MuJoCo-Warp (GPU), 50 Hz control, 4 substeps |
 | Action | Target joint positions for PD control | Target joint positions about the default pose (mjlab position actuators, G1 gains from `g1_mjlab`) |
 | Policy observation | Full link state in local frame (§6.1) | Same: full link state from the simulator, plus the task goal. No sensor noise (sim-only, as in the paper) |
@@ -126,6 +127,8 @@ applications/g1_amp/
 | Stepsizes | 2×10⁻⁶ – 10⁻⁴, SGD | Start from MimicKit's GPU-scale values (SGD momentum, policy 10⁻⁴, D 2.5×10⁻⁴) | Paper stepsizes are tuned for 4096-sample batches and would be far too slow at 131k |
 | Robot | 34-DoF humanoid | 29-DoF G1 | Available robot; hinge joints only |
 | Target speed | 1–5 m/s | about 0.5–2 m/s | G1 and LAFAN1 speed range |
+| Replay-buffer input | every collected transition | a random subset of 4096 transitions per iteration | keeps the 10⁵ buffer spanning about 25 iterations, as in the paper; pushing all ~131k GPU samples would overwrite it every iteration |
+| Discriminator input normalization | not described | running mean/std over dataset and policy transitions; gradient penalty on the normalized features | as the authors' code; keeps both distributions on a common scale |
 
 Everything else (Eq. 4–8, Φ, `w_gp`, replay buffer, RSI, early termination, fixed σ, network shapes, `w_G = w_S = 0.5`, PPO clip 0.02) follows the paper. If the clip of 0.02 stalls learning at GPU batch sizes, we will log it as a deviation and compare it with 0.2, rather than silently changing it.
 
@@ -213,7 +216,8 @@ Logged every iteration: task reward, style reward (mean and std), discriminator 
 |------|------|--------|
 | 角色 | 34 自由度、带球关节的人形 | Unitree G1，29 个铰链关节（mjlab 自带模型） |
 | Φ 中的关节旋转 | 每个球关节用 6D 法向-切向编码 | 每个铰链关节用关节角（铰链只有一个自由度，关节角就是精确的局部旋转） |
-| Φ 中的末端执行器 | 手、脚 | `left/right_ankle_roll_link`、`left/right_wrist_yaw_link`，加上 `head_link`，与 MimicKit 的 G1 关键部位一致 |
+| Φ 中的末端执行器 | 手、脚 | `left/right_ankle_roll_link`、`left/right_wrist_yaw_link`（mjlab 的 G1 模型没有 `head_link`，因此去掉 MimicKit 的第五个关键部位；这与论文的“手和脚”一致） |
+| Φ 中的根节点旋转 | “每个关节的局部旋转”，并指定根节点为骨盆 | 根节点倾斜（骨盆在朝向坐标系中的旋转，用 6D 法向-切向编码）默认**开启**：骨盆是根节点自由关节，它的局部旋转属于“每个关节”。根节点高度默认**关闭**（不在 §5.3 的列表中）。`variant=mimickit` 两项都开启 |
 | 仿真器 | 自研，CPU | mjlab 1.4.0，基于 MuJoCo-Warp（GPU），控制频率 50 Hz，每步 4 个子步 |
 | 动作 | PD 控制的目标关节角 | 相对默认姿态的目标关节角（mjlab 位置执行器，增益沿用 `g1_mjlab`） |
 | 策略观测 | 局部坐标系下的完整连杆状态（§6.1） | 相同：仿真器给出的完整连杆状态，加上任务目标。不加传感器噪声（与论文一样只在仿真中） |
@@ -281,6 +285,8 @@ applications/g1_amp/
 | 步长 | 2×10⁻⁶ 到 10⁻⁴，SGD | 从 MimicKit 的 GPU 规模取值起步（带动量 SGD，策略 10⁻⁴，判别器 2.5×10⁻⁴） | 论文的步长是按 4096 样本的 batch 调的，放到 13.1 万样本下会慢得多 |
 | 机器人 | 34 自由度人形 | 29 自由度 G1 | 现有机器人；只有铰链关节 |
 | 目标速度 | 1 到 5 m/s | 约 0.5 到 2 m/s | G1 和 LAFAN1 的速度范围 |
+| 回放池写入 | 每条采集到的转移都写入 | 每轮随机写入 4096 条 | 让 10⁵ 容量的回放池覆盖约 25 轮，与论文比例一致；若把 GPU 上每轮约 13.1 万条全部写入，回放池每轮都会被整体覆盖 |
+| 判别器输入归一化 | 未说明 | 对数据集和策略转移统计滑动均值和方差；梯度惩罚对归一化后的特征求导 | 与作者代码一致；让两种分布处在同一尺度上 |
 
 其余部分（公式 4 到 8、Φ、`w_gp`、回放池、RSI、提前终止、固定 σ、网络结构、`w_G = w_S = 0.5`、PPO 裁剪 0.02）都按论文实现。如果裁剪阈值 0.02 在 GPU 的 batch 规模下导致学习停滞，会把它记录为偏离并与 0.2 对比，而不是悄悄改掉。
 

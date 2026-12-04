@@ -1,0 +1,117 @@
+# AMP Reproduction: Paper vs. MimicKit vs. Ours
+
+Every difference between the AMP paper (Peng et al., 2021), the authors' current code ([xbpeng/MimicKit](https://github.com/xbpeng/MimicKit)), and this reproduction, as of Milestone 3. The paper is the default; MimicKit's choices are available with `--variant mimickit`.
+
+## 1. Paper vs. MimicKit (switchable)
+
+| Item | Paper (default) | MimicKit (`--variant mimickit`) | Where |
+|------|-----------------|--------------------------------|-------|
+| Discriminator loss | Least squares, targets ±1 (Eq. 6) | Binary cross-entropy (GAIL) | `amp/discriminator.py` |
+| Style reward | `max(0, 1 − 0.25(D − 1)²)` (Eq. 7) | `−log(max(1 − sigmoid(D), 1e-4))` × 2 | `amp/style_reward.py` |
+| Gradient penalty | Dataset samples only, weight `w_gp / 2` | Dataset and policy samples averaged, weight `w_gp` | `amp/discriminator.py` |
+| Output-layer L2 | None | 0.01 · ‖W_out‖² | `amp/discriminator.py` |
+| D weight decay | None | 1e-4 | `scripts/common.py` |
+| Root height in Phi | Not used | Used | `amp/features.py` |
+| Discriminator input | One transition `(s, s')` | 10 consecutive observation steps | **Not implemented**: single transition only |
+
+## 2. Necessary Deviations from the Paper
+
+| Item | Paper | Ours | Reason |
+|------|-------|------|--------|
+| Character | 34-DoF humanoid, spherical joints | Unitree G1, 29 hinge joints | Available robot |
+| Joint rotation in Phi | 6D normal-tangent per spherical joint | Joint angle per hinge | A hinge has one DoF; the angle is the exact local rotation |
+| End-effectors in Phi | Hands and feet | Ankle roll links and wrist yaw links | mjlab's G1 has no head body (MimicKit's G1 uses `head_link` too) |
+| Simulator | Custom, CPU | mjlab 1.4.0 on MuJoCo-Warp, 50 Hz control, 4 × 5 ms substeps | |
+| Samples per iteration | 4096 | `num_envs × 32` (131k at 4096 envs) | GPU simulation |
+| Step sizes | 2e-6 to 1e-4 (SGD) | Actor 1e-4, critic 1e-4, D 2.5e-4 (SGD, momentum 0.9) | Paper values were tuned for 4096-sample batches |
+| Target speed | 1–5 m/s | 0.5–2.0 m/s | G1 capability and LAFAN1 speed range |
+| Motion data | Public mocap + custom + keyframed clips | LAFAN1 G1 retargeting (E1: 1 clip, E2: 16 walk/run clips) | Licensing; sprint clips excluded (p90 3.0–3.3 m/s) |
+
+## 3. Choices the Paper Leaves Open
+
+| Item | Our choice | Reason |
+|------|------------|--------|
+| Root tilt in Phi | On (6D normal-tangent of the root in the heading frame) | §5.3 "local rotation of each joint" includes the root free joint |
+| D input normalization | Running mean/std over dataset and policy transitions; GP w.r.t. normalized inputs | The authors' code normalizes; using both distributions keeps them on one bounded scale |
+| Normalizer update timing | After the iteration's style rewards, before the D update | `r_S` uses the same D statistics D was trained with |
+| Policy/value input normalization | Running mean/std, updated after PPO | Rollout log-probs and values stay consistent with the update |
+| Policy observation | §6.1 link state in the heading frame (447) + goal (3); no explicit root height | Follows the paper text; root height is in DeepMimic's code but not the text |
+| Fixed σ | 0.05 for every action dimension | MimicKit's G1 value; the paper only says "manually specified" |
+| PPO epochs / minibatches | 5 epochs × 4 minibatches | Not given in the paper |
+| D steps per iteration | `samples / K` with K = 4096 | Not given at GPU scale |
+| Replay buffer input | 4096 random transitions per iteration, capacity 1e5 | Keeps the paper's ~25 iterations of history |
+| Dataset transition sampling | Uniform over all valid frames (weighted by clip length) | Not specified |
+| Gradient clipping | None | The paper has none |
+| Task reward scaling | `scale_rewards_by_dt=False` (Eq. 11 in [0, 1]) | Same scale as Eq. 7 |
+| Terminal transitions | `auto_reset=False`; Phi(s') and bootstrap value from the pre-reset state | Correct pairing of terminal transitions |
+| Time-out | Bootstraps from V(s_T); termination does not | Standard partial-episode bootstrapping |
+| Early-termination bodies | Any body except ankle roll and pitch links | §6.3 "except the feet" |
+| RSI | 100% of resets | The paper has no default-pose fraction |
+| COM velocity in Eq. 11 | Mass-weighted average of all body COM velocities | Whole-character COM, as in the paper |
+
+## 4. Open Issues to Watch in Training
+
+| Issue | Status |
+|-------|--------|
+| PPO clip 0.02 (paper) | Smoke runs show a clip fraction of about 0.95. Kept as default; compare with 0.2 if E1 stalls |
+| No root height in the policy observation | Height is implicit in the foot positions on flat ground; revisit if balance is poor |
+
+---
+
+# AMP 复现：论文、MimicKit 与本实现的差异
+
+截至第 3 个节点，AMP 论文（Peng 等，2021）、作者当前代码（[xbpeng/MimicKit](https://github.com/xbpeng/MimicKit)）与本复现之间的所有差异。默认按论文实现；MimicKit 的做法可以通过 `--variant mimickit` 切换。
+
+## 1. 论文与 MimicKit（可切换）
+
+| 项目 | 论文（默认） | MimicKit（`--variant mimickit`） | 代码位置 |
+|------|-------------|--------------------------------|----------|
+| 判别器损失 | 最小二乘，目标 ±1（公式 6） | 二分类交叉熵（GAIL） | `amp/discriminator.py` |
+| 风格 reward | `max(0, 1 − 0.25(D − 1)²)`（公式 7） | `−log(max(1 − sigmoid(D), 1e-4))` × 2 | `amp/style_reward.py` |
+| 梯度惩罚 | 只用数据集样本，权重 `w_gp / 2` | 数据集和策略样本取平均，权重 `w_gp` | `amp/discriminator.py` |
+| 输出层 L2 正则 | 无 | 0.01 · ‖W_out‖² | `amp/discriminator.py` |
+| 判别器权重衰减 | 无 | 1e-4 | `scripts/common.py` |
+| Φ 中的根节点高度 | 不用 | 使用 | `amp/features.py` |
+| 判别器输入 | 单条转移 `(s, s')` | 连续 10 步观测 | **未实现**：只支持单条转移 |
+
+## 2. 相对论文的必要偏离
+
+| 项目 | 论文 | 本实现 | 原因 |
+|------|------|--------|------|
+| 角色 | 34 自由度人形，带球关节 | Unitree G1，29 个铰链关节 | 现有机器人 |
+| Φ 中的关节旋转 | 每个球关节用 6D 法向-切向编码 | 每个铰链关节用关节角 | 铰链只有一个自由度，关节角就是精确的局部旋转 |
+| Φ 中的末端执行器 | 手和脚 | 双踝 roll 连杆和双腕 yaw 连杆 | mjlab 的 G1 没有头部连杆（MimicKit 的 G1 还用了 `head_link`） |
+| 仿真器 | 自研，CPU | mjlab 1.4.0，基于 MuJoCo-Warp，50 Hz 控制，4 × 5 ms 子步 | |
+| 每轮样本数 | 4096 | `环境数 × 32`（4096 个环境时约 13.1 万） | GPU 仿真 |
+| 步长 | 2e-6 到 1e-4（SGD） | actor 1e-4，critic 1e-4，判别器 2.5e-4（带动量 0.9 的 SGD） | 论文的值是按 4096 样本的 batch 调的 |
+| 目标速度 | 1 到 5 m/s | 0.5 到 2.0 m/s | G1 的能力和 LAFAN1 的速度范围 |
+| 动作数据 | 公开动捕 + 自录 + 手工关键帧片段 | LAFAN1 的 G1 重定向数据（E1：1 段，E2：16 段走和跑） | 许可原因；不用冲刺片段（p90 为 3.0 到 3.3 m/s） |
+
+## 3. 论文没有规定、由我们决定的部分
+
+| 项目 | 我们的选择 | 原因 |
+|------|------------|------|
+| Φ 中的根节点倾斜 | 开启（根节点在朝向坐标系中旋转的 6D 法向-切向编码） | §5.3 的“每个关节的局部旋转”包括根节点的自由关节 |
+| 判别器输入归一化 | 对数据集和策略转移做滑动均值/方差；梯度惩罚对归一化后的输入求导 | 作者代码做了归一化；两种分布一起统计，保持在同一个有界尺度上 |
+| 归一化器更新时机 | 本轮风格 reward 算完之后、判别器更新之前 | 保证 `r_S` 用的统计量与判别器训练时一致 |
+| 策略 / 价值网络输入归一化 | 滑动均值/方差，在 PPO 之后更新 | 让 rollout 的对数概率和价值估计与更新时一致 |
+| 策略观测 | §6.1 朝向坐标系下的连杆状态（447 维）+ 目标（3 维）；不显式加入根节点高度 | 按论文正文；根节点高度在 DeepMimic 代码里有，但正文没有 |
+| 固定 σ | 每个动作维度都取 0.05 | MimicKit 的 G1 取值；论文只说“人工设定” |
+| PPO 轮数 / minibatch | 5 轮 × 4 个 minibatch | 论文没给 |
+| 每轮判别器更新次数 | `样本数 / K`，K = 4096 | 论文没给 GPU 规模下的值 |
+| 回放池写入 | 每轮随机写入 4096 条转移，容量 1e5 | 保持论文约 25 轮的历史 |
+| 数据集转移的采样 | 在所有有效帧上均匀采样（按片段长度加权） | 论文没规定 |
+| 梯度裁剪 | 无 | 论文没有 |
+| 任务 reward 缩放 | `scale_rewards_by_dt=False`（公式 11 取值在 [0, 1]） | 与公式 7 同一尺度 |
+| 终止转移 | `auto_reset=False`；Φ(s′) 和自举价值都来自重置前的状态 | 终止转移的配对正确 |
+| 超时 | 从 V(s_T) 自举；真正终止不自举 | 截断 episode 的标准自举方式 |
+| 提前终止的部位 | 除双踝 roll 和 pitch 连杆以外的任何部位 | §6.3“除脚以外” |
+| RSI | 100% 的重置 | 论文没有从默认姿态开始的比例 |
+| 公式 11 的质心速度 | 所有连杆质心速度按质量加权平均 | 论文用的是整个角色的质心 |
+
+## 4. 训练中需要关注的问题
+
+| 问题 | 状态 |
+|------|------|
+| PPO 裁剪阈值 0.02（论文） | 冒烟测试中裁剪比例约 0.95。保留为默认值；如果 E1 学习停滞，再与 0.2 对比 |
+| 策略观测中没有根节点高度 | 在平地上，脚的位置已经隐含了高度；如果平衡表现差再考虑 |

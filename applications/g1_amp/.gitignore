@@ -1,0 +1,7 @@
+# Motion data is licensed CC BY-NC-ND 4.0 (LAFAN1): never commit it.
+data/
+*.npz
+results*/
+logs/
+__pycache__/
+*.egg-info/

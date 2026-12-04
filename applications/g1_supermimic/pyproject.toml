@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "g1-supermimic"
+version = "0.1.0"
+description = "Paper-faithful SuperMimic reproduction (arXiv 2610.28480) on Unitree G1 in mjlab"
+requires-python = ">=3.11"
+dependencies = [
+    "mjlab>=1.4.0",
+    "mujoco-warp>=3.8.0",
+    "torch>=2.7.0",
+    "tensordict>=0.10",
+    "numpy",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "sim: builds an mjlab env (runs on CPU via warp, slow; ~1 min first run for kernel compilation)",
+]

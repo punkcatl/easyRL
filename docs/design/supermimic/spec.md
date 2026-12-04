@@ -168,6 +168,17 @@ So in practice Eq. 1 reduces to the state term `Σ ‖ŝ_j − s_j‖²`. The le
 | Termination head | "learned or analytic" | analytic soft rule | analytic soft rule |
 | Python / mjlab | — | Python 3.13 + `mjlab_research` fork | Python 3.11 + mjlab 1.4.0 (our env) |
 | Scale | 4096 envs, 4096 rollouts, H100 | same | reduced to fit 16 GB (§3) |
+| Goal window spacing | K = 10 future frames, spacing not stated | 10 frames, every 5 control steps (≈ 0.9 s look-ahead) | official |
+| Velocity terms in the reward | BeyondMimic reward, frame not stated | yaw-aligned (`mjlab_research` env and WM head both rotate reference velocities to the robot heading) | **official, yaw-aligned**, in both the env and the analytic head (mjlab 1.4.0's original BeyondMimic compares in the world frame; body positions are already re-anchored to the robot heading, so aligned velocities are consistent) |
+| World-model window | k = 8 predicted steps, summed (Eq. 1) | 8 rows, 7 predicted steps, averaged | **paper**: k + 1 rows, 8 predictions, summed |
+| World-model precision | TF32 (Figure 5) | bf16 autocast on CUDA | **paper**: fp32/TF32 |
+| Calibration offset in the observation head | `g_ω(ŝ, ξ)` | `q − q0`, offset ignored | adds the offset from ξ, matching the env's biased joint observation |
+| Torso COM offset in ξ | offset `Δx, Δy, Δz` | absolute `body_ipos`, normalized by the offset range | nominal COM subtracted, so ξ holds the offset itself |
+| Anchor body | root (pelvis) | `pelvis` (BeyondMimic uses `torso_link`) | `pelvis` |
+| Reset pose/velocity randomization | not mentioned | kept from BeyondMimic | kept |
+| Replay-buffer sampling | not stated | env-stratified (uniform env, then window) | official |
+| Sim-context sampling | per episode | per env at startup (mjlab DR events) | per env at startup; noted as a difference |
+| Python package layout | — | `src/supermimic/` | `src/g1_supermimic/` (the name `src` collides with other mjlab task packages) |
 
 Any other difference found during implementation is added to this table before training.
 
@@ -369,6 +380,17 @@ applications/g1_supermimic/
 | 终止头 | “学习或解析” | 解析软规则 | 解析软规则 |
 | Python / mjlab | — | Python 3.13 + `mjlab_research` 分支 | Python 3.11 + mjlab 1.4.0（我们现有的环境） |
 | 规模 | 4096 个环境、4096 条轨迹、H100 | 相同 | 缩小到能放进 16 GB（§3） |
+| 目标帧间隔 | K = 10 帧未来参考，间隔未说明 | 10 帧，每隔 5 个控制步取一帧（约 0.9 秒前瞻） | 按官方 |
+| reward 中的速度项 | BeyondMimic 的 reward，未说明坐标系 | 按偏航对齐（`mjlab_research` 的环境和世界模型解析头都把参考速度转到机器人朝向下） | **按官方，偏航对齐**，环境和解析头同时采用（mjlab 1.4.0 原版 BeyondMimic 在世界系中比较；连杆位置本来就按机器人朝向重新锚定，速度对齐后两者一致） |
+| 世界模型窗口 | 预测 k = 8 步，按步求和（公式 1） | 8 行，预测 7 步，取平均 | **按论文**：k + 1 行，预测 8 步，求和 |
+| 世界模型数值精度 | TF32（图 5） | CUDA 上用 bf16 autocast | **按论文**：fp32/TF32 |
+| 观测头中的关节标定偏差 | `g_ω(ŝ, ξ)` | `q − q0`，忽略偏差 | 从 ξ 中加回偏差，与环境给出的带偏差关节观测一致 |
+| ξ 中的躯干质心偏移 | 偏移量 `Δx, Δy, Δz` | 绝对 `body_ipos`，再按偏移范围归一化 | 先减去名义质心，ξ 中存的就是偏移量本身 |
+| 锚点身体 | 根节点（骨盆） | `pelvis`（BeyondMimic 用 `torso_link`） | `pelvis` |
+| 重置时的姿态和速度随机化 | 未提及 | 沿用 BeyondMimic | 保留 |
+| 回放池采样 | 未说明 | 按环境分层（先均匀选环境，再选窗口） | 按官方 |
+| 仿真上下文的采样 | 每个 episode 一次 | 启动时每个环境采样一次（mjlab 域随机化事件） | 启动时每个环境一次；作为差异记录 |
+| Python 包结构 | — | `src/supermimic/` | `src/g1_supermimic/`（`src` 这个名字会和其他 mjlab 任务包冲突） |
 
 实现过程中发现的其他差异，都在训练前补充到这张表里。
 

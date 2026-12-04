@@ -1,0 +1,6 @@
+/data/
+/results*/
+wandb/
+*.npz
+*.pt
+*.onnx

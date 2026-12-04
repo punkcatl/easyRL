@@ -61,6 +61,11 @@ def main() -> None:
   p.add_argument("--eval-every", type=int, default=25)
   p.add_argument("--seed", type=int, default=0)
   p.add_argument("--device", default="cpu")
+  p.add_argument("--num-batches", type=int, default=1, help="Adam steps per world-model update (paper: 10)")
+  p.add_argument("--tf32", action="store_true")
+  p.add_argument("--sampling", default="uniform", help="reset frame sampling of the motion command")
+  p.add_argument("--eval-windows", type=int, default=1024)
+  p.add_argument("--out", default=None, help="write the error curve as JSON")
   args = p.parse_args()
 
   from mjlab.envs import ManagerBasedRlEnv
@@ -68,7 +73,9 @@ def main() -> None:
   torch.manual_seed(args.seed)
   gen = torch.Generator().manual_seed(args.seed)
   device = args.device
+  torch.backends.cuda.matmul.allow_tf32 = args.tf32
   cfg = supermimic_tracking_env_cfg(args.motion, num_envs=args.num_envs)
+  cfg.commands["motion"].sampling_mode = args.sampling
   env = ManagerBasedRlEnv(cfg, device=device)
   env.reset()
   rep = build_representation(env)
@@ -86,19 +93,29 @@ def main() -> None:
         f"(train dones {c_train}, eval dones {c_eval})")
 
   dyn = Dynamics.from_env(env, rep, ctx.output_dim, hidden_dims=tuple(args.hidden))
-  learner = WorldModelLearner(dyn, rep, WorldModelLearnerCfg(lr=args.lr, num_batches=1, batch_size=args.batch_size))
+  learner = WorldModelLearner(dyn, rep, WorldModelLearnerCfg(lr=args.lr, num_batches=args.num_batches,
+                                                             batch_size=args.batch_size))
   learner.update_normalization_from(train_buf, num_rows=args.collect_steps * args.num_envs)
 
-  print(f"{'step':>6} {'train Loss/state':>17} {'eval 8-step err':>16} {'grad norm':>10}")
-  err0 = learner.multi_step_error(eval_buf, num_windows=1024)
-  print(f"{0:>6} {'-':>17} {err0:>16.5f} {'-':>10}")
+  print(f"{'update':>6} {'train Loss/state':>17} {'eval 8-step err':>16} {'grad norm':>10} {'sec':>8}")
+  err0 = learner.multi_step_error(eval_buf, num_windows=args.eval_windows)
+  print(f"{0:>6} {'-':>17} {err0:>16.5f} {'-':>10} {0:>8.1f}", flush=True)
+  curve = [{"update": 0, "eval_8step_error": err0}]
   t0 = time.time()
   for step in range(1, args.steps + 1):
     stats = learner.update(train_buf)
     if step % args.eval_every == 0 or step == args.steps:
-      err = learner.multi_step_error(eval_buf, num_windows=1024)
-      print(f"{step:>6} {stats['Loss/state']:>17.5f} {err:>16.5f} {stats['Grad/norm']:>10.3f}")
-  print(f"fit {args.steps} steps in {time.time() - t0:.1f}s; 8-step error {err0:.5f} -> {err:.5f}")
+      err = learner.multi_step_error(eval_buf, num_windows=args.eval_windows)
+      print(f"{step:>6} {stats['Loss/state']:>17.5f} {err:>16.5f} {stats['Grad/norm']:>10.3f} "
+            f"{time.time() - t0:>8.1f}", flush=True)
+      curve.append({"update": step, "train_loss_state": stats["Loss/state"], "eval_8step_error": err,
+                    "seconds": time.time() - t0})
+  print(f"fit {args.steps} updates in {time.time() - t0:.1f}s; 8-step error {err0:.5f} -> {err:.5f}")
+  if device.startswith("cuda"):
+    print(f"peak torch memory {torch.cuda.max_memory_allocated() / 2**30:.2f} GiB")
+  if args.out:
+    import json
+    Path(args.out).write_text(json.dumps({"args": vars(args), "curve": curve}, indent=1))
   env.close()
 
 

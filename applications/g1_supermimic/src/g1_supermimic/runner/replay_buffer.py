@@ -62,6 +62,14 @@ class ReplayBuffer:
     self._step = (self._step + 1) % self.buffer_size
     self.num_transitions = min(self.buffer_size, self.num_transitions + 1)
 
+  def mark_episode_break(self) -> None:
+    """Flag the newest row of every env as truncated, so no window joins it with the next row.
+
+    Used when the simulator advances without storing rows (e.g. the strict gap evaluation).
+    """
+    if self.num_transitions > 0:
+      self._storage["truncated"][:, (self._step - 1) % self.buffer_size] = True
+
   # -- helpers --------------------------------------------------------------------------------
 
   def _base(self) -> int:

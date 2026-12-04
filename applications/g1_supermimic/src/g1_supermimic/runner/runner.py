@@ -1,13 +1,16 @@
 """SuperMimic training loop (paper Algorithm A.1).
 
-Each *iteration* updates both the world model and the policy (Algorithm A.1: "Both ω
-and θ update every iteration"):
+**Iteration = one simulator step of all envs**, as in the official loop. Each iteration
+collects one step with the current policy plus action noise ``N(0, 0.1²)`` (storing the
+executed noisy action; resets drawn by return-based sampling). *Update rounds* run at
+the update-to-data rate (0.4 per iteration at the paper's sizes); one round is
 
-1. collect simulator steps with the current policy plus action noise ``N(0, 0.1²)``,
-   storing the executed noisy action; resets are drawn by return-based sampling;
-2. fit the world model on ``num_batches`` × ``batch_size`` k-step windows (Eq. 1);
-3. improve the policy on ``batch_size`` imagined rollouts of ``H`` steps (Eq. 2);
-4. fit the critic to the rollout's λ-returns (Eq. 3).
+1. a world-model update on ``num_batches`` × ``batch_size`` k-step windows (Eq. 1),
+2. a policy update on ``batch_size`` imagined rollouts of ``H`` steps (Eq. 2),
+3. a critic fit to the rollout's λ-returns (Eq. 3).
+
+So the paper's 320k iterations are 320k simulator steps, about 128k update rounds;
+``max_iterations``, the LR schedule, logging and checkpoints all count iterations.
 
 **Update-to-data ratio.** Table A.5 gives "update-to-data ratio 0.4" and the official
 runner uses ``replay_ratio = 16`` with ``updates per env step = num_envs × replay_ratio /
@@ -17,9 +20,17 @@ windows, k = 8) this is exactly 0.4: the two are the same quantity. We keep
 as the knob, so reduced batch sizes keep the same data reuse, and derive the
 updates-per-env-step ratio from it. A fractional ratio is realized with an accumulator.
 
-**Learning rate.** Cosine decay from the base rate to 0.03× over 250k iterations, then
-constant, for the world model, actor and critic (Table A.5; the official code has no
-schedule).
+**Learning rate.** Cosine decay from the base rate to 0.03× over 250k iterations (simulator
+steps), then constant, for the world model, actor and critic (Table A.5; the official code
+has no schedule).
+
+**Imagined vs. simulator gap.** ``Gap/approx_*`` compares running means of imagined and
+collected per-step rewards (different start states, noisy collection). ``Gap/strict_*``
+(every ``gap_interval`` iterations) starts an H-step imagined rollout and an H-step
+simulator rollout of the deterministic policy from the *same* live simulator states
+(state, ξ, reference time, observation history) and compares per-step rewards and the
+final states (normalized like the world-model loss). The simulator steps of the strict
+evaluation are not stored; the buffer gets an episode break so no window spans them.
 
 Simulator-side observations use the same pipeline as imagination: the proprio frame is
 rebuilt from the noise-free ``full_state`` by the analytic observation head and noised
@@ -65,8 +76,10 @@ class RunnerCfg:
   wm: WorldModelLearnerCfg = field(default_factory=WorldModelLearnerCfg)
   policy: PolicyLearnerCfg = field(default_factory=PolicyLearnerCfg)
   sampler: ReturnSamplerCfg = field(default_factory=ReturnSamplerCfg)
-  log_interval: int = 10
-  save_interval: int = 1000
+  log_interval: int = 100  # iterations (simulator steps)
+  save_interval: int = 10_000
+  gap_interval: int = 5_000  # 0 disables the strict gap evaluation
+  compile: bool = False  # torch.compile the FK and the dynamics MLP (checkpoints stay compatible)
   seed: int = 0
 
 
@@ -77,7 +90,7 @@ def cosine_lr_factor(iteration: int, decay_iterations: int, final_fraction: floa
 
 
 def updates_per_env_step(num_envs: int, replay_ratio: float, wm: WorldModelLearnerCfg) -> float:
-  """Training iterations per collected env step (all envs), official ``Ratio`` formula."""
+  """Update rounds per iteration (one simulator step of all envs), official ``Ratio`` formula."""
   return num_envs * replay_ratio / (wm.num_batches * wm.batch_size * wm.horizon)
 
 
@@ -85,6 +98,13 @@ def split_wm_goal(wm_goal: torch.Tensor, num_joints: int) -> torch.Tensor:
   """Actor goal ``[content, rel_rot6d]`` from the env's ``goal`` group ``[content, rel_pos, rel_rot6d]``."""
   content = NUM_GOAL_FRAMES * 2 * num_joints
   return torch.cat([wm_goal[:, :content], wm_goal[:, content + 3 * NUM_GOAL_FRAMES:]], dim=-1)
+
+
+def apply_compile(rep, dynamics) -> None:
+  """``torch.compile`` the FK and the dynamics MLP in place (bound ``forward`` only, so
+  ``state_dict`` keys do not change)."""
+  rep.fk.forward = torch.compile(rep.fk.forward)
+  dynamics.mlp.forward = torch.compile(dynamics.mlp.forward)
 
 
 class SuperMimicRunner:
@@ -127,13 +147,14 @@ class SuperMimicRunner:
     self.cmd.return_sampler = self.sampler
 
     self.updates_per_env_step = updates_per_env_step(self.num_envs, cfg.replay_ratio, cfg.wm)
-    self.iteration = 0
-    self.env_steps = 0
+    self.iteration = 0  # simulator steps
+    self.update_rounds = 0
     self._credit = 0.0
+    if cfg.compile:
+      apply_compile(self.rep, self.dynamics)
     self.writer = SummaryWriter(str(self.log_dir))
     self._obs = None
     self._ring = None
-    self._sim_reward_sum = torch.zeros(self.num_envs, device=self.device)
     self._log = {}
 
   # --- simulator-side observation ring ------------------------------------------------------------
@@ -168,30 +189,37 @@ class SuperMimicRunner:
     self._obs = obs
     self._seed_ring(self._frames(obs))
 
-  @torch.no_grad()
-  def collect_step(self) -> None:
-    obs = self._obs
-    state = obs["full_state"].clone()
-    xi = self.ctx.read(self.env).clone()
-    prev_action = self.env.action_manager.action.clone()
-    motion_time = self.cmd.time_steps.clone()
-    goal = split_wm_goal(obs["goal"], self.rep.num_joints)
-    action = self.actor(goal, self._ring)
-    action = action + self.cfg.action_noise_std * torch.randn_like(action)
-
+  def _sim_step(self, action: torch.Tensor):
+    """Step the simulator, advance the observation ring; returns ``(reward, terminated, truncated, clip_end)``."""
     obs, reward, terminated, truncated, _ = self.env.step(action)
     clip_end = self.env.termination_manager.get_term("motion_end").bool()
     terminated, truncated = terminated.bool(), truncated.bool()
+    self._advance_ring(self._frames(obs), terminated | truncated)
+    self._obs = obs
+    return reward, terminated, truncated, clip_end
+
+  def _policy_inputs(self) -> torch.Tensor:
+    return split_wm_goal(self._obs["goal"], self.rep.num_joints)
+
+  @torch.no_grad()
+  def collect_step(self) -> None:
+    """One iteration's data: a simulator step with the noisy policy, stored in the buffer."""
+    state = self._obs["full_state"].clone()
+    xi = self.ctx.read(self.env).clone()
+    prev_action = self.env.action_manager.action.clone()
+    motion_time = self.cmd.time_steps.clone()
+    goal = self._policy_inputs()
+    newest_frame = self._ring[:, -1].clone()
+    action = self.actor(goal, self._ring)
+    action = action + self.cfg.action_noise_std * torch.randn_like(action)
+
+    reward, terminated, truncated, clip_end = self._sim_step(action)
     self.buffer.insert(TensorDict({"state": state, "action": action, "prev_action": prev_action, "sim_ctx": xi,
                                    "motion_time": motion_time, "terminated": terminated, "truncated": truncated},
                                   batch_size=[self.num_envs]))
     self.sampler.record(motion_time, reward, terminated & ~truncated, clip_end, truncated & ~clip_end)
     self.dynamics.update_normalization(self.rep.represent(state), action)
-    self.actor.update_normalization(goal, self._ring[:, -1])
-
-    self._advance_ring(self._frames(obs), terminated | truncated)
-    self._obs = obs
-    self.env_steps += 1
+    self.actor.update_normalization(goal, newest_frame)
     self._accumulate("Sim/reward_per_step", (reward.mean() / self.env.step_dt).item())
     self._accumulate("Sim/fall_rate", terminated.float().mean().item())
 
@@ -201,43 +229,89 @@ class SuperMimicRunner:
     need = max(self.cfg.wm.horizon + 1, self.cfg.history_length)
     return self.buffer.num_transitions >= need
 
+  def lr_factor(self) -> float:
+    return cosine_lr_factor(self.iteration, self.cfg.lr_decay_iterations, self.cfg.lr_final_fraction)
+
   def _set_lr(self) -> None:
-    f = cosine_lr_factor(self.iteration, self.cfg.lr_decay_iterations, self.cfg.lr_final_fraction)
+    f = self.lr_factor()
     for opt, base in ((self.wm_learner.optimizer, self.cfg.wm.lr),
                       (self.policy_learner.actor_optimizer, self.cfg.policy.lr),
                       (self.policy_learner.critic_optimizer, self.cfg.policy.lr)):
       for g in opt.param_groups:
         g["lr"] = base * f
 
-  def train_iteration(self) -> dict[str, float]:
+  def update_round(self) -> dict[str, float]:
+    """World-model update, policy update and critic fit (Algorithm A.1 steps 4-8)."""
     self._set_lr()
     stats = self.wm_learner.update(self.buffer)
     window, padded = self.buffer.sample_causal(self.cfg.history_length, self.cfg.policy.batch_size)
     stats.update(self.policy_learner.update(window, padded))
-    self.iteration += 1
+    self.update_rounds += 1
     return stats
 
   def learn(self, num_iterations: int | None = None) -> None:
-    """Run until ``num_iterations`` more iterations (default: up to ``max_iterations``)."""
+    """Run ``num_iterations`` more iterations (simulator steps); default: up to ``max_iterations``."""
     target = self.cfg.max_iterations if num_iterations is None else self.iteration + num_iterations
     if self._obs is None:
       self.reset()
     t0 = time.time()
     while self.iteration < target:
       self.collect_step()
-      if not self._ready():
-        continue
-      self._credit += self.updates_per_env_step
-      while self._credit >= 1.0 and self.iteration < target:
-        self._credit -= 1.0
-        stats = self.train_iteration()
-        for k, v in stats.items():
+      self.iteration += 1
+      if self._ready():
+        self._credit += self.updates_per_env_step
+        while self._credit >= 1.0:
+          self._credit -= 1.0
+          for k, v in self.update_round().items():
+            self._accumulate(k, v)
+      if self.cfg.gap_interval and self.iteration % self.cfg.gap_interval == 0 and self._ready():
+        for k, v in self.strict_gap().items():
           self._accumulate(k, v)
-        if self.iteration % self.cfg.log_interval == 0:
-          self._flush_logs(time.time() - t0)
-          t0 = time.time()
-        if self.iteration % self.cfg.save_interval == 0:
-          self.save()
+      if self.iteration % self.cfg.log_interval == 0:
+        self._flush_logs(time.time() - t0)
+        t0 = time.time()
+      if self.iteration % self.cfg.save_interval == 0:
+        self.save()
+
+  # --- imagined vs. simulator gap ------------------------------------------------------------
+
+  @torch.no_grad()
+  def strict_gap(self, horizon: int | None = None) -> dict[str, float]:
+    """Imagined and simulator rollouts of the deterministic policy from the same live states."""
+    h = self.cfg.policy.horizon if horizon is None else horizon
+    was_training = self.actor.training
+    self.actor.eval()
+    self.buffer.mark_episode_break()
+    imag = self.imagination
+    obs = imag.reset_from(self._obs["full_state"], self.ctx.read(self.env), self.cmd.time_steps,
+                          self.env.action_manager.action, self._ring.clone())
+    r_im = []
+    for _ in range(h):
+      obs, r, _ = imag.step(self.actor(obs["goal"], obs["history"]))
+      r_im.append(r)
+    r_sim, alive_steps = [], []
+    alive = torch.ones(self.num_envs, dtype=torch.bool, device=self.device)
+    for _ in range(h):
+      alive_steps.append(alive.clone())
+      reward, terminated, truncated, _ = self._sim_step(self.actor(self._policy_inputs(), self._ring))
+      r_sim.append(reward)
+      alive &= ~(terminated | truncated)
+    r_im, r_sim, mask = torch.stack(r_im), torch.stack(r_sim), torch.stack(alive_steps).float()
+    dt = self.env.step_dt
+    stats = {
+      "Gap/strict_reward_per_step": ((r_im - r_sim) * mask).sum().item() / max(mask.sum().item(), 1.0) / dt,
+      "Gap/strict_imagined_reward_per_step": (r_im * mask).sum().item() / max(mask.sum().item(), 1.0) / dt,
+      "Gap/strict_sim_reward_per_step": (r_sim * mask).sum().item() / max(mask.sum().item(), 1.0) / dt,
+      "Gap/strict_alive_fraction": alive.float().mean().item(),
+    }
+    if alive.any():
+      full = self._obs["full_state"][alive]
+      pred_rep, pred_aux = imag.rep_state[alive].unsqueeze(1), imag.aux[alive].unsqueeze(1)
+      _, per_step = self.wm_learner.state_loss(pred_rep, pred_aux, self.rep.represent(full).unsqueeze(1),
+                                               self.rep.aux_state(full).unsqueeze(1))
+      stats["Gap/strict_final_state_error"] = per_step.item()
+    self.actor.train(was_training)
+    return stats
 
   # --- logging -------------------------------------------------------------------------------------
 
@@ -248,11 +322,11 @@ class SuperMimicRunner:
   def _flush_logs(self, elapsed: float) -> dict[str, float]:
     means = {k: s / n for k, (s, n) in self._log.items()}
     if "Policy/imagined_reward_per_step" in means and "Sim/reward_per_step" in means:
-      means["Gap/imagined_minus_sim_reward_per_step"] = (means["Policy/imagined_reward_per_step"]
-                                                         - means["Sim/reward_per_step"])
-    means["Perf/env_steps"] = float(self.env_steps)
+      means["Gap/approx_imagined_minus_sim_reward_per_step"] = (means["Policy/imagined_reward_per_step"]
+                                                                - means["Sim/reward_per_step"])
+    means["Perf/update_rounds"] = float(self.update_rounds)
     means["Perf/seconds_per_log_interval"] = elapsed
-    means["LR/factor"] = cosine_lr_factor(self.iteration, self.cfg.lr_decay_iterations, self.cfg.lr_final_fraction)
+    means["LR/factor"] = self.lr_factor()
     for k, v in means.items():
       self.writer.add_scalar(k, v, self.iteration)
     self.writer.flush()
@@ -265,7 +339,7 @@ class SuperMimicRunner:
   def save(self, path: str | Path | None = None) -> Path:
     path = Path(path) if path is not None else self.log_dir / f"model_{self.iteration}.pt"
     torch.save({
-      "iteration": self.iteration, "env_steps": self.env_steps, "credit": self._credit,
+      "iteration": self.iteration, "update_rounds": self.update_rounds, "credit": self._credit,
       "cfg": asdict(self.cfg),
       "dynamics": self.dynamics.state_dict(), "actor": self.actor.state_dict(), "critic": self.critic.state_dict(),
       "wm_optimizer": self.wm_learner.optimizer.state_dict(),
@@ -285,4 +359,4 @@ class SuperMimicRunner:
     self.policy_learner.actor_optimizer.load_state_dict(ckpt["actor_optimizer"])
     self.policy_learner.critic_optimizer.load_state_dict(ckpt["critic_optimizer"])
     self.sampler.load_state_dict(ckpt["sampler"])
-    self.iteration, self.env_steps, self._credit = ckpt["iteration"], ckpt["env_steps"], ckpt["credit"]
+    self.iteration, self.update_rounds, self._credit = ckpt["iteration"], ckpt["update_rounds"], ckpt["credit"]

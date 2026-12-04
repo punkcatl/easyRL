@@ -89,6 +89,18 @@ class Imagination:
     self.history = noisy_history(self.rep, frames, padded)
     return self.observations()
 
+  def reset_from(self, full_state: torch.Tensor, xi: torch.Tensor, motion_time: torch.Tensor,
+                 last_action: torch.Tensor, history: torch.Tensor) -> dict[str, torch.Tensor]:
+    """Start from live simulator states with their (already noised) observation history."""
+    self.aux = self.rep.aux_state(full_state)
+    self.rep_state = self.rep.represent(full_state)
+    self.xi = xi
+    self.bias = self.ctx.denormalize(xi, "encoder_bias")
+    self.last_action = last_action
+    self.motion_times = motion_time.long()
+    self.history = history
+    return self.observations()
+
   def observations(self) -> dict[str, torch.Tensor]:
     wm_goal, actor_goal = goal_vectors(self.motion, self.motion_times, self.aux[:, :3], self.aux[:, 3:7],
                                        self.anchor_index)

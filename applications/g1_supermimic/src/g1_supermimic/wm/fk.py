@@ -20,18 +20,6 @@ import torch.nn as nn
 from mjlab.utils.lab_api.math import matrix_from_quat
 
 
-def _axis_angle_matrix(axis: torch.Tensor, angle: torch.Tensor) -> torch.Tensor:
-  """Rodrigues: rotation by ``angle`` (...,) about a fixed unit ``axis`` (3,)."""
-  k = axis.new_zeros(3, 3)
-  k[0, 1], k[0, 2] = -axis[2], axis[1]
-  k[1, 0], k[1, 2] = axis[2], -axis[0]
-  k[2, 0], k[2, 1] = -axis[1], axis[0]
-  s = torch.sin(angle)[..., None, None]
-  c = torch.cos(angle)[..., None, None]
-  eye = torch.eye(3, dtype=axis.dtype, device=axis.device)
-  return eye + s * k + (1 - c) * (k @ k)
-
-
 class ForwardKinematics(nn.Module):
   """Batched FK over the robot's kinematic tree.
 
@@ -58,6 +46,26 @@ class ForwardKinematics(nn.Module):
     self.register_buffer("body_rot", matrix_from_quat(body_quat))  # (B, 3, 3)
     self.register_buffer("joint_axis", joint_axis)  # (B, 3) in body frame
     self.register_buffer("joint_pos", joint_pos)  # (B, 3) joint anchor in body frame
+    # Skew matrices of the joint axes, for batched Rodrigues rotations.
+    k = torch.zeros(len(body_names), 3, 3, dtype=joint_axis.dtype)
+    ax = joint_axis
+    k[:, 0, 1], k[:, 0, 2], k[:, 1, 0] = -ax[:, 2], ax[:, 1], ax[:, 2]
+    k[:, 1, 2], k[:, 2, 0], k[:, 2, 1] = -ax[:, 0], -ax[:, 1], ax[:, 0]
+    self.register_buffer("axis_skew", k)
+    self.register_buffer("axis_skew2", k @ k)
+    self.register_buffer("_root", torch.tensor([0]), persistent=False)
+    # Bodies grouped by tree depth: every body of one level is computed in one batch.
+    depth = [0] * len(body_names)
+    for i in range(1, len(body_names)):
+      depth[i] = depth[parent[i]] + 1
+    self.num_levels = max(depth)
+    for lvl in range(1, self.num_levels + 1):
+      ids = [i for i in range(len(body_names)) if depth[i] == lvl]
+      self.register_buffer(f"_lvl{lvl}_ids", torch.tensor(ids), persistent=False)
+      self.register_buffer(f"_lvl{lvl}_parent", torch.tensor([parent[i] for i in ids]), persistent=False)
+      self.register_buffer(f"_lvl{lvl}_col", torch.tensor([max(joint_index[i], 0) for i in ids]), persistent=False)
+      self.register_buffer(f"_lvl{lvl}_has", torch.tensor([float(joint_index[i] >= 0) for i in ids],
+                                                          dtype=joint_axis.dtype), persistent=False)
 
   @property
   def num_bodies(self) -> int:
@@ -115,6 +123,10 @@ class ForwardKinematics(nn.Module):
       jpos,
     ).to(dtype)
 
+  def _level(self, lvl: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    return (getattr(self, f"_lvl{lvl}_ids"), getattr(self, f"_lvl{lvl}_parent"),
+            getattr(self, f"_lvl{lvl}_col"), getattr(self, f"_lvl{lvl}_has"))
+
   def forward(
     self,
     root_pos: torch.Tensor,
@@ -127,38 +139,35 @@ class ForwardKinematics(nn.Module):
     """World-frame ``(pos (...,B,3), rot (...,B,3,3), lin_vel (...,B,3), ang_vel (...,B,3))``.
 
     ``root_lin_vel`` / ``root_ang_vel`` are the root frame-origin twist in the world frame.
+    For each body with parent p and hinge joint (axis u, anchor c, angle q, rate q̇):
+    ``R = R_p R_off Rot(u, q)``; the joint anchor ``c = x_p + R_p o + R_pre c_b`` stays fixed, so
+    ``x = c − R c_b`` (``o``: body offset, ``c_b``: anchor in the body frame);
+    ``ω = ω_p + q̇ R_pre u``, ``v = v_p + ω_p × (x − x_p) + q̇ (R_pre u) × (x − anchor)``.
     """
-    pos = [root_pos]
-    rot = [matrix_from_quat(root_quat)]
-    lin = [root_lin_vel]
-    ang = [root_ang_vel]
-    for k in range(1, self.num_bodies):
-      p = self.parent[k]
-      r_pre = rot[p] @ self.body_rot[k]
-      p_pre = pos[p] + (rot[p] @ self.body_pos[k].unsqueeze(-1)).squeeze(-1)
-      j = self.joint_index[k]
-      if j >= 0:
-        q, qd = joint_pos[..., j], joint_vel[..., j]
-        axis_w = (r_pre @ self.joint_axis[k].unsqueeze(-1)).squeeze(-1)
-        anchor = p_pre + (r_pre @ self.joint_pos[k].unsqueeze(-1)).squeeze(-1)
-        r_k = r_pre @ _axis_angle_matrix(self.joint_axis[k], q)
-        p_k = anchor - (r_k @ self.joint_pos[k].unsqueeze(-1)).squeeze(-1)
-        w_k = ang[p] + axis_w * qd.unsqueeze(-1)
-        v_k = (
-          lin[p]
-          + torch.cross(ang[p], p_k - pos[p], dim=-1)
-          + qd.unsqueeze(-1) * torch.cross(axis_w, p_k - anchor, dim=-1)
-        )
-      else:
-        r_k, p_k, w_k = r_pre, p_pre, ang[p]
-        v_k = lin[p] + torch.cross(ang[p], p_k - pos[p], dim=-1)
-      pos.append(p_k)
-      rot.append(r_k)
-      lin.append(v_k)
-      ang.append(w_k)
-    return (
-      torch.stack(pos, dim=-2),
-      torch.stack(rot, dim=-3),
-      torch.stack(lin, dim=-2),
-      torch.stack(ang, dim=-2),
-    )
+    b = self.num_bodies
+    lead = root_pos.shape[:-1]
+    pos = root_pos.new_zeros(*lead, b, 3).index_copy(-2, self._root, root_pos.unsqueeze(-2))
+    rot = root_pos.new_zeros(*lead, b, 3, 3).index_copy(-3, self._root, matrix_from_quat(root_quat).unsqueeze(-3))
+    lin = root_pos.new_zeros(*lead, b, 3).index_copy(-2, self._root, root_lin_vel.unsqueeze(-2))
+    ang = root_pos.new_zeros(*lead, b, 3).index_copy(-2, self._root, root_ang_vel.unsqueeze(-2))
+    for lvl in range(1, self.num_levels + 1):
+      ids, par, col, has = self._level(lvl)
+      r_p, x_p, w_p, v_p = rot[..., par, :, :], pos[..., par, :], ang[..., par, :], lin[..., par, :]
+      r_pre = r_p @ self.body_rot[ids]
+      x_pre = x_p + (r_p @ self.body_pos[ids].unsqueeze(-1)).squeeze(-1)
+      q = joint_pos[..., col] * has
+      qd = (joint_vel[..., col] * has).unsqueeze(-1)
+      eye = torch.eye(3, dtype=root_pos.dtype, device=root_pos.device)
+      r_joint = eye + torch.sin(q)[..., None, None] * self.axis_skew[ids] + (1 - torch.cos(q))[..., None, None] * self.axis_skew2[ids]
+      axis_w = (r_pre @ self.joint_axis[ids].unsqueeze(-1)).squeeze(-1)
+      jp = self.joint_pos[ids].unsqueeze(-1)
+      anchor = x_pre + (r_pre @ jp).squeeze(-1)
+      r = r_pre @ r_joint
+      x = anchor - (r @ jp).squeeze(-1)
+      w = w_p + axis_w * qd
+      v = v_p + torch.cross(w_p, x - x_p, dim=-1) + qd * torch.cross(axis_w, x - anchor, dim=-1)
+      pos = pos.index_copy(-2, ids, x)
+      rot = rot.index_copy(-3, ids, r)
+      ang = ang.index_copy(-2, ids, w)
+      lin = lin.index_copy(-2, ids, v)
+    return pos, rot, lin, ang

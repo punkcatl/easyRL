@@ -91,3 +91,7 @@ def test_term_major_to_frames():
   frames = term_major_to_frames(flat, [2, 1], 3)
   assert frames.shape == (1, 3, 3)
   assert torch.equal(frames, torch.cat([a, b], dim=-1))
+
+
+def test_contact_capacity_for_fallen_robots(cfg):
+  assert cfg.sim.nconmax >= 128 and cfg.sim.njmax >= 512

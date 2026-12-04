@@ -125,3 +125,15 @@ def test_input_validation():
   buf.insert(_td(2, 0))
   with pytest.raises(ValueError):
     buf.sample(5, 1)
+
+
+def test_mark_episode_break_stops_windows_at_the_gap():
+  torch.manual_seed(0)
+  buf = ReplayBuffer(_schema(), buffer_size=20, num_envs=1)
+  for i in range(10):
+    buf.insert(_td(1, i))
+  buf.mark_episode_break()  # the sim then skips ahead without storing rows
+  for i in range(100, 110):
+    buf.insert(_td(1, i))
+  w = buf.sample(3, 2000)["state"][..., 0]
+  assert ((w[:, 1:] - w[:, :-1]) == 1).all()  # no window jumps from stamp 9 to 100

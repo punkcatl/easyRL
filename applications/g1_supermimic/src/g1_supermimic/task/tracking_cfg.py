@@ -59,6 +59,13 @@ ACTOR_HISTORY_LENGTH = 10
 
 DR_EVENTS = ("foot_friction", "base_com", "encoder_bias")
 
+# Contact / constraint capacity per world. mjlab's tracking G1 uses nconmax=35,
+# njmax=250, which overflows when a G1 falls and lies on the ground (mujoco-warp:
+# "broadphase overflow"). Worst case over 400 random lying poses in MuJoCo: 96
+# contacts, 370 constraint rows; we allocate with margin.
+SIM_NCONMAX = 128
+SIM_NJMAX = 512
+
 
 def _actor_group() -> ObservationGroupCfg:
   funcs = {
@@ -122,6 +129,8 @@ def supermimic_tracking_env_cfg(
   """
   cfg = unitree_g1_flat_tracking_env_cfg(play=play)
   cfg.scene.num_envs = num_envs
+  cfg.sim.nconmax = SIM_NCONMAX
+  cfg.sim.njmax = SIM_NJMAX
 
   base = cfg.commands["motion"]
   fields = {f: getattr(base, f) for f in base.__dataclass_fields__}

@@ -2,7 +2,7 @@
 
     # Full run (GPU; batch sizes from training_log.md once Task 1 has measured them):
     python -m g1_supermimic.scripts.train --motion ~/Desktop/myRL/data/lafan1_g1/npz --num-envs 4096
-    # CPU smoke run of the whole loop: 2 envs, 2 clips, tiny networks, 2 iterations:
+    # CPU smoke run of the whole loop: 2 envs, 2 clips, tiny networks, 14 simulator steps:
     python -m g1_supermimic.scripts.train --smoke
     # Resume:
     python -m g1_supermimic.scripts.train --resume results/<run>/model_1000.pt --log-dir results/<run>
@@ -28,13 +28,14 @@ APP_DIR = Path(__file__).resolve().parents[3]
 
 
 def smoke_cfg(num_envs: int = 2) -> RunnerCfg:
-  """Tiny networks and batches; one update iteration per env step once the buffer is warm."""
+  """Tiny networks and batches. 14 iterations: 9 to warm up the buffer (k + 1 rows), then one
+  update round per iteration, a strict-gap evaluation at iteration 12 and a checkpoint at 14."""
   wm = WorldModelLearnerCfg(num_batches=2, batch_size=16, horizon=8)
   return RunnerCfg(
-    buffer_size=64, max_iterations=2, lr_decay_iterations=10,
+    buffer_size=64, max_iterations=14, lr_decay_iterations=20,
     replay_ratio=wm.num_batches * wm.batch_size * wm.horizon / num_envs,
     dynamics_hidden=(64, 64), actor_hidden=(64, 64), critic_hidden=(32,),
-    wm=wm, policy=PolicyLearnerCfg(batch_size=8, horizon=8), log_interval=1, save_interval=2,
+    wm=wm, policy=PolicyLearnerCfg(batch_size=8, horizon=8), log_interval=7, save_interval=14, gap_interval=12,
   )
 
 
@@ -46,6 +47,7 @@ def main() -> None:
   p.add_argument("--log-dir", default=None)
   p.add_argument("--resume", default=None)
   p.add_argument("--smoke", action="store_true", help="CPU smoke run: 2 envs, 2 clips, tiny networks")
+  p.add_argument("--compile", action="store_true", help="torch.compile the FK and the dynamics MLP")
   args = p.parse_args()
 
   from mjlab.envs import ManagerBasedRlEnv
@@ -60,6 +62,8 @@ def main() -> None:
     motion = args.motion
   if args.max_iterations is not None:
     cfg = dataclasses.replace(cfg, max_iterations=args.max_iterations)
+  if args.compile:
+    cfg = dataclasses.replace(cfg, compile=True)
 
   log_dir = args.log_dir or APP_DIR / "results" / time.strftime("%Y-%m-%d_%H-%M-%S")
   device = "cpu" if args.smoke else ("cuda:0" if torch.cuda.is_available() else "cpu")
@@ -68,10 +72,10 @@ def main() -> None:
   if args.resume:
     runner.load(args.resume)
   print(f"[INFO] {len(runner.motion.motion_names)} clips, {runner.motion.duration_s / 3600:.2f} h; "
-        f"updates per env step {runner.updates_per_env_step:.3f}; logging to {log_dir}")
+        f"update rounds per iteration (sim step) {runner.updates_per_env_step:.3f}; logging to {log_dir}")
   runner.learn()
   path = runner.save()
-  print(f"[INFO] done: iteration {runner.iteration}, env steps {runner.env_steps}, saved {path}")
+  print(f"[INFO] done: iteration (sim steps) {runner.iteration}, update rounds {runner.update_rounds}, saved {path}")
   for k, v in sorted(getattr(runner, "last_logged", {}).items()):
     print(f"  {k:45s} {v: .5f}")
   env.close()

@@ -69,21 +69,41 @@ def test_collect_stores_executed_noisy_action_and_shifts_ring(smoke):
 
 
 @pytest.mark.sim
-def test_two_iteration_smoke_and_resume(smoke, tmp_path):
-  smoke.learn(2)
-  assert smoke.iteration == 2
+def test_iterations_are_simulator_steps_and_resume(smoke, tmp_path):
+  start_it, start_rounds = smoke.iteration, smoke.update_rounds
+  smoke.learn(14)
+  assert smoke.iteration == start_it + 14  # one iteration = one simulator step of all envs
+  # Update rounds start once the buffer holds k + 1 rows; smoke UTD is 1 round per iteration.
+  assert smoke.update_rounds - start_rounds >= 14 - 9
+  assert smoke.lr_factor() == pytest.approx(cosine_lr_factor(smoke.iteration, 20, 0.03))
   logged = smoke.last_logged
   for key in ("Loss/state", "Policy/objective", "Policy/imagined_return", "Critic/loss", "Sim/reward_per_step",
-              "Gap/imagined_minus_sim_reward_per_step", "LR/factor"):
+              "Gap/approx_imagined_minus_sim_reward_per_step", "Gap/strict_reward_per_step",
+              "Gap/strict_alive_fraction", "LR/factor", "Perf/update_rounds"):
     assert key in logged and math.isfinite(logged[key]), key
   assert list(smoke.log_dir.glob("events.out.tfevents.*"))  # TensorBoard file written
   path = smoke.save(tmp_path / "ckpt.pt")
   actor_w = [p.detach().clone() for p in smoke.actor.parameters()]
+  it, rounds = smoke.iteration, smoke.update_rounds
   with torch.no_grad():
     for p in smoke.actor.parameters():
       p.add_(1.0)
   smoke.load(path)
   assert all(torch.equal(a, b) for a, b in zip(smoke.actor.parameters(), actor_w, strict=True))
-  assert smoke.iteration == 2
+  assert (smoke.iteration, smoke.update_rounds) == (it, rounds)
   smoke.learn(1)
-  assert smoke.iteration == 3
+  assert smoke.iteration == it + 1
+
+
+@pytest.mark.sim
+def test_strict_gap_marks_a_buffer_break(smoke):
+  if not smoke._ready():
+    smoke.learn(10)
+  stats = smoke.strict_gap(horizon=4)
+  last = (smoke.buffer._step - 1) % smoke.buffer.buffer_size
+  assert smoke.buffer._storage["truncated"][:, last].all()
+  for k in ("Gap/strict_reward_per_step", "Gap/strict_imagined_reward_per_step", "Gap/strict_sim_reward_per_step",
+            "Gap/strict_alive_fraction"):
+    assert math.isfinite(stats[k])
+  if stats["Gap/strict_alive_fraction"] > 0:
+    assert stats["Gap/strict_final_state_error"] >= 0

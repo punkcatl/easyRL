@@ -67,3 +67,21 @@ def test_smoothness_and_upper_body_amplitude():
   q[:, ids[0]] = np.sin(np.linspace(0, 6.28, T)) * 0.5  # 1.0 rad peak-to-peak on one joint
   q[:, 0] = 10.0 * np.arange(T)  # a leg joint must not count
   assert M.upper_body_amplitude(q, JOINT_NAMES) == pytest.approx(1.0 / 17, rel=1e-3)
+
+
+def test_debounce_removes_chatter():
+  x = np.array([1, 1, 1, 0, 1, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1], bool)[:, None]
+  y = M.debounce_contact(x, 3)[:, 0].astype(int).tolist()
+  #             1-step air gap filled ^        1-step contact blip removed ^
+  assert y == [1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1]
+
+
+def test_stride_frequency_robust_to_chatter():
+  clean = biped_contact(1.5, duty=0.55)
+  noisy = clean.copy()
+  rng = np.random.default_rng(0)
+  flips = rng.random(noisy.shape) < 0.04  # 4% single-step flicker
+  noisy ^= flips
+  assert M.stride_frequency(noisy, DT, debounce_steps=1) > 2.0  # raw count is inflated
+  assert M.stride_frequency(noisy, DT) == pytest.approx(M.stride_frequency(clean, DT), abs=0.15)
+  assert M.flight_fraction(biped_contact(1.0, duty=0.6) ^ (rng.random((500, 2)) < 0.03)) < 0.01

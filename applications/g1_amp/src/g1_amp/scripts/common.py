@@ -46,6 +46,7 @@ def make_env(
   debug_vis: bool = False,
   action_param: str = "mimickit",
   episode_length_s: float = 10.0,
+  speed_range: tuple[float, float] = (0.5, 2.0),
 ):
   """Build the mjlab env and its motion library."""
   from mjlab.envs import ManagerBasedRlEnv
@@ -57,7 +58,7 @@ def make_env(
   env_cfg = make_amp_env_cfg(
     files, num_envs=num_envs, task="none" if experiment == "e1" else "heading",
     feature_flags=flags, debug_vis=debug_vis, action_param=action_param,
-    episode_length_s=episode_length_s,
+    episode_length_s=episode_length_s, speed_range=speed_range,
   )
   env_cfg.auto_reset = auto_reset
   env = ManagerBasedRlEnv(env_cfg, device=device, render_mode=render_mode)

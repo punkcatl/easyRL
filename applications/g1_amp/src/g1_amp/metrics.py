@@ -50,6 +50,39 @@ def normalized_task_return(episode_returns: Sequence[float], max_episode_length:
   return float(r.mean() / (max_episode_length * max_step_reward)) if r.size else float("nan")
 
 
+def _runs(x: np.ndarray) -> list[tuple[bool, int, int]]:
+  """(value, start, length) runs of a 1-D boolean array."""
+  out, start = [], 0
+  for i in range(1, len(x) + 1):
+    if i == len(x) or x[i] != x[start]:
+      out.append((bool(x[start]), start, i - start))
+      start = i
+  return out
+
+
+def debounce_contact(contact: np.ndarray, min_steps: int = 3) -> np.ndarray:
+  """Remove contact chatter: fill air gaps shorter than ``min_steps`` inside contact,
+  then drop contact blips shorter than ``min_steps``. contact: (T, F) bool.
+
+  The simulator's ground-contact flag flickers for single control steps while a foot
+  slides or rocks; at 50 Hz, ``min_steps = 3`` (60 ms) is far shorter than any real
+  stance or flight phase.
+  """
+  c = np.asarray(contact, dtype=bool).copy()
+  if min_steps <= 1 or c.shape[0] == 0:
+    return c
+  for f in range(c.shape[1]):
+    x = c[:, f]
+    for val, st, n in _runs(x):  # closing: fill short air gaps between contacts
+      if not val and n < min_steps and st > 0 and st + n < len(x):
+        x[st : st + n] = True
+    for val, st, n in _runs(x):  # opening: remove short contact blips
+      if val and n < min_steps:
+        x[st : st + n] = False
+    c[:, f] = x
+  return c
+
+
 def touchdowns(contact: np.ndarray) -> np.ndarray:
   """Number of contact onsets (False -> True transitions) per foot. contact: (T, F) bool."""
   c = np.asarray(contact, dtype=bool)
@@ -58,19 +91,21 @@ def touchdowns(contact: np.ndarray) -> np.ndarray:
   return (~c[:-1] & c[1:]).sum(0)
 
 
-def stride_frequency(contact: np.ndarray, dt: float) -> float:
+def stride_frequency(contact: np.ndarray, dt: float, debounce_steps: int = 3) -> float:
   """Strides per second: touchdowns of one foot per second, averaged over the feet.
 
-  One stride = one full gait cycle of a foot (two steps for a biped).
+  One stride = one full gait cycle of a foot (two steps for a biped). Contacts are
+  debounced first (see ``debounce_contact``).
   """
-  c = np.asarray(contact, dtype=bool)
+  c = debounce_contact(contact, debounce_steps)
   duration = c.shape[0] * dt
   return float(touchdowns(c).mean() / duration) if duration > 0 else float("nan")
 
 
-def flight_fraction(contact: np.ndarray) -> float:
-  """Fraction of control steps with no foot on the ground (running flight phase)."""
-  c = np.asarray(contact, dtype=bool)
+def flight_fraction(contact: np.ndarray, debounce_steps: int = 3) -> float:
+  """Fraction of control steps with no foot on the ground (running flight phase),
+  after debouncing contact chatter."""
+  c = debounce_contact(contact, debounce_steps)
   return float((~c.any(axis=1)).mean()) if c.size else float("nan")
 
 

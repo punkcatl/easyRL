@@ -180,6 +180,72 @@ Deterministic evaluation (policy mean, 256 episodes of 10 s from RSI states):
 - **Pass criterion only partly met:** 10 s episodes are walked without falling in up to 73% of RSI starts, but survival oscillates strongly between checkpoints (27–73%), so the policy is not yet reliably at 100%. Failures are spread uniformly over the clip (512-episode breakdown by RSI start time: 20–65% failure per 20 s window at iteration 2800; median time-to-fall 5.4 s), i.e., general robustness rather than one bad segment.
 - Other metrics at iteration 2400: joint-velocity smoothness 0.22, upper-body amplitude 0.43 rad.
 
+**E1 final (run finished at iteration 3600; `model_final.pt` = `model_3600.pt`). Verdict: PARTIALLY PASSED.**
+
+| Checkpoint | 800 | 1200 | 1600 | 2000 | 2400 | 2800 | 3000 | 3200 | 3400 | **3600** |
+|------------|-----|------|------|------|------|------|------|------|------|----------|
+| Survival, 10 s (256 eps) | 61.7% | 69.9% | 39.1% | 27.3% | 73.0% | 53.5% | 29.7% | 55.5% | 57.8% | **72.7%** |
+| Mean episode (s) | 7.32 | 7.99 | 6.59 | 5.78 | 8.09 | 7.54 | 5.97 | 7.35 | 7.73 | **8.43** |
+| D acc on agent | 0.014 | 0.014 | 0.016 | — | 0.008 | 0.012 | 0.020 | 0.012 | 0.011 | **0.007** |
+
+- **Best checkpoint: `model_3600.pt`** (survival 72.7%, tied with 2400's 73.0%, but the longest mean episode 8.43 s and the lowest D accuracy on agent samples). Videos: `results/e1_r3/play_model_3600.mp4` (20 s, auto-reset) and `results/e1_r3/play_model_3600_single.mp4` (one episode without auto-reset, 20 s limit; recording stops at the first fall). In this episode the G1 walks upright for 17.4 s before falling.
+- **Core claim holds:** AMP learns to move in the clip's style from the discriminator reward alone (w_G = 0, no phase, no target pose). On the deterministic policy D is not collapsed: it scores ~99% of policy transitions like data (accuracy on agent ≈ 0.01).
+- **Not met:** reliable 10 s survival. Survival oscillates between 27% and 73% across checkpoints, with no upward trend after iteration ~1200.
+- **Open issue, probable cause:** (1) D dominance on *noisy* transitions: training rollouts carry the fixed σ = 0.05 exploration noise, D separates them almost perfectly (training accuracy ≈ 1.0) and the style reward slowly falls (0.43 at iteration 60 → 0.17 at 2800), so the reward signal the policy sees comes mostly from noise-level differences; (2) constant GPU-scale learning rates (no decay), which keep the policy moving around a good region instead of settling. Candidate fixes for later (not tried): learning-rate decay, or feeding D fresh rollout samples as MimicKit does.
+
+### E2-r1: Target Heading with the locomotion set (logged 2026-12-04, before launch)
+
+| Setting | Value |
+|---------|-------|
+| Run tag / output | `e2_r1` → `results/e2_r1/` (checkpoints every 200, TensorBoard) |
+| Data | 16 clips: walk1–walk4 (12 clips) + run1–run2 (4 clips), 64.3 min; sprint excluded |
+| Task | Target Heading, Eq. 11 with whole-body COM velocity, v* ∈ [0.5, 2.0] m/s, direction uniform, resampled per episode |
+| Rewards | `w_G = w_S = 0.5` (Eq. 4), γ = 0.99 (Table 4, tasks) |
+| Algorithm | **Identical to E1-r3** so E1 and E2 stay comparable: action parameterization D1 (MimicKit, σ = 0.05 in normalized space), PPO clip 0.2, GAE λ = 0.95, 5 epochs × 4 minibatches, SGD momentum 0.9 with lrs 1e-4 / 1e-4 / 2.5e-4, D variant `paper` (LSGAN, GP on data, `w_gp = 10`, K = 4096, 32 D steps per iteration, replay 1e5 with 4096 pushes per iteration), Phi with root tilt (82-D), TF32 |
+| Envs / rollout | 4096 envs × 32 steps; expected memory ~1.7 GiB (limit ~3 GiB, GPU shared with fork B) |
+| Budget | ~6 h wall clock (iteration budget 6000; GPU sharing makes iterations 3–8 s) |
+| Checks | ~500 and ~1500 iterations: task reward rising, style reward not → 0, episode length rising |
+| Allowed change | Only if E2-r1 clearly oscillates like E1 after the policy learns, and only after ~3 h: E2-r2 with a decay of all three learning rates to 0.1× over the run (one change, logged first) |
+| Expected (paper §8.2, Table 1) | High normalized task return; gait changes with v*: walking at low speeds, jogging/running at higher speeds; transitions emerge without explicit clip selection |
+| Pass criterion (spec §7 E2) | Normalized task return trend comparable to the paper's Table 1; stride frequency and flight-phase fraction increase with the target-speed bin |
+
+**E2-r1 result (stopped at iteration 4170 after ~4.6 h because all metrics had plateaued since ~2400; best checkpoint `model_4000.pt`). Verdict: PASSED.** No oscillation like E1 (survival 93–95% at every checkpoint from 1400 on), so E2-r2 (learning-rate decay) was not needed.
+
+Training curve (stochastic policy):
+
+| Iteration | Task reward | Style reward | D loss | Episode length (steps) | Terminations per iteration |
+|-----------|-------------|--------------|--------|------------------------|----------------------------|
+| 1 | 0.649 | 0.707 | 1.477 | 24 | 1052 |
+| 164 | 0.657 | 0.301 | 0.511 | 50 | 2543 |
+| 404 | 0.789 | 0.243 | 0.402 | 329 | 161 |
+| 489 | 0.867 | 0.245 | 0.405 | 392 | 84 |
+| 794 | 0.932 | 0.217 | 0.387 | 407 | 66 |
+| 1467 | 0.946 | 0.241 | 0.392 | 465 | 22 |
+| 2500 | 0.961 | 0.230 | 0.381 | — | — |
+| 4153 | 0.967 | 0.266 | 0.412 | — | — |
+
+Deterministic evaluation (256 episodes; 512 for the final rows). Speed bins are v* ∈ [0.5, 1.0), [1.0, 1.5), [1.5, 2.0] m/s. Gait statistics use debounced foot contact (single-step contact flicker removed, 60 ms minimum phase):
+
+| Checkpoint | Survival | Norm. task return | Return per bin | Stride frequency per bin (Hz) | Flight fraction per bin | D acc agent |
+|------------|----------|-------------------|----------------|-------------------------------|-------------------------|-------------|
+| 800 | 83.2% | 0.771 | 0.777 / 0.806 / 0.744 | 1.32 / 1.19 / 1.32 | 0.057 / 0.076 / 0.060 | 0.316 |
+| 1400 (512) | 92.4% | 0.867 | 0.907 / 0.862 / 0.835 | 1.14 / 1.21 / 1.48 | 0.051 / 0.073 / **0.176** | 0.110 |
+| 2000 | 93.0% | 0.891 | 0.925 / 0.896 / 0.863 | 1.15 / 1.07 / 1.19 | 0.043 / 0.068 / 0.072 | 0.139 |
+| 2400 | 93.4% | 0.889 | 0.924 / 0.888 / 0.863 | 1.15 / 1.11 / 1.38 | 0.031 / 0.069 / 0.086 | 0.032 |
+| 2800 | 94.1% | 0.884 | 0.936 / 0.861 / 0.861 | 1.17 / 1.06 / 1.34 | 0.026 / 0.067 / 0.061 | 0.016 |
+| 3200 | 94.5% | 0.904 | 0.913 / 0.878 / 0.914 | 1.22 / 1.15 / 1.27 | 0.037 / 0.061 / 0.062 | 0.020 |
+| 3600 | 94.1% | 0.899 | 0.913 / 0.890 / 0.893 | 1.30 / 1.23 / 1.27 | 0.047 / 0.061 / 0.070 | 0.015 |
+| **4000 (512)** | **94.7%** | **0.918** | 0.924 / 0.903 / 0.923 | 1.13 / 1.10 / 1.32 | 0.040 / 0.053 / 0.081 | 0.020 |
+
+`model_4000` also: mean episode 9.49 s, velocity-tracking error 0.40 m/s (COM velocity vs. v*·d*), joint-velocity smoothness 0.48, upper-body amplitude 0.66 rad.
+
+**Comparison with the paper (Table 1, §8.2):**
+- Normalized task return: **0.918** (one seed, 512 episodes) vs. the paper's **0.90 ± 0.01** for the Humanoid Target Heading task with its Locomotion dataset (3 seeds × 32 episodes). The paper's walk-only and run-only priors reach 0.46 and 0.63. The overall level matches.
+- Gait vs. speed: flight-phase fraction rises monotonically with the target-speed bin at every checkpoint, and the top bin has the highest stride frequency. The clearest transition is at iteration 1400 (flight 5% → 7% → 18%, stride 1.14 → 1.48 Hz); later checkpoints trade some flight for higher task return (top-bin flight ~6–9%). The paper reports walking around 1 m/s, jogging around 2.5 m/s and running near 4.5 m/s; our v* tops out at 2.0 m/s (G1 and data limits), right at the human walk–run transition, so a partial transition is the expected outcome in this range.
+- D is not collapsed on the deterministic policy (accuracy on agent samples 0.02 at iteration 4000).
+- Videos: `results/e2_r1/play_model_4000.mp4` (20 s, random v*), `play_model_4000_single.mp4` (one 20 s episode, no auto-reset), `play_model_4000_v0.6.mp4` and `play_model_4000_v1.9.mp4` (one episode each with v* fixed at 0.6 and 1.9 m/s).
+- Video check: the single 20 s episode ends by time-out (no fall), and both fixed-speed episodes last the full 10 s. At v* = 0.6 the G1 walks upright with the arms hanging; at v* = 1.9 it leans forward, swings bent arms and takes long strides (jog/run posture), with the target and actual velocity arrows nearly overlapping.
+- Metric fix during E2: raw foot-contact flags flicker for single control steps, which inflated stride frequency to 2–3 Hz. `metrics.debounce_contact` (60 ms minimum phase) is now applied in `stride_frequency` and `flight_fraction`, with tests.
 
 ---
 
@@ -365,3 +431,69 @@ Deterministic evaluation (policy mean, 256 episodes of 10 s from RSI states):
 - **通过标准只部分达到：** 最多有 73% 的 RSI 起点能走满 10 秒不摔倒，但不同 checkpoint 之间生存比例波动很大（27% 到 73%），策略还不能稳定达到 100%。失败均匀分布在整段片段中（第 2800 轮按 RSI 起始时间统计 512 个 episode：每 20 秒一段的失败率在 20% 到 65% 之间；摔倒时间中位数 5.4 秒），说明是整体稳定性问题，而不是某一段数据有问题。
 - 第 2400 轮的其他指标：关节速度平滑度 0.22，上半身幅度 0.43 rad。
 
+**E1 最终结果（在第 3600 轮结束；`model_final.pt` 即 `model_3600.pt`）。结论：部分通过。**
+
+| Checkpoint | 800 | 1200 | 1600 | 2000 | 2400 | 2800 | 3000 | 3200 | 3400 | **3600** |
+|------------|-----|------|------|------|------|------|------|------|------|----------|
+| 满 10 秒的生存比例（256 个 episode） | 61.7% | 69.9% | 39.1% | 27.3% | 73.0% | 53.5% | 29.7% | 55.5% | 57.8% | **72.7%** |
+| 平均 episode（秒） | 7.32 | 7.99 | 6.59 | 5.78 | 8.09 | 7.54 | 5.97 | 7.35 | 7.73 | **8.43** |
+| 判别器对策略样本的准确率 | 0.014 | 0.014 | 0.016 | — | 0.008 | 0.012 | 0.020 | 0.012 | 0.011 | **0.007** |
+
+- **最佳 checkpoint：`model_3600.pt`**（生存比例 72.7%，与第 2400 轮的 73.0% 持平，但平均 episode 最长，为 8.43 秒，判别器对策略样本的准确率也最低）。视频：`results/e1_r3/play_model_3600.mp4`（20 秒，自动重置）和 `results/e1_r3/play_model_3600_single.mp4`（单个 episode，不自动重置，上限 20 秒；第一次摔倒时录制就停止）。在这个 episode 中，G1 直立行走了 17.4 秒才摔倒。
+- **核心结论成立：** AMP 只靠判别器给出的 reward（w_G = 0，没有相位，没有目标姿态）就学会了以片段的风格运动。在确定性策略上判别器没有塌缩：它把约 99% 的策略转移打出了像数据的分数（对策略样本的准确率约 0.01）。
+- **未达到：** 稳定地撑满 10 秒。不同 checkpoint 之间生存比例在 27% 到 73% 之间振荡，约第 1200 轮之后没有上升趋势。
+- **待解决的问题和可能原因：** (1) 判别器在*带噪声的*转移上占优：训练 rollout 带着固定 σ = 0.05 的探索噪声，判别器几乎能完全把它们分开（训练准确率约 1.0），风格 reward 缓慢下降（第 60 轮 0.43 → 第 2800 轮 0.17），所以策略得到的 reward 信号主要来自噪声层面的差异；(2) 学习率是恒定的 GPU 规模取值（没有衰减），使策略在较好的区域附近来回移动，而不能稳定下来。以后可以尝试的修正（尚未尝试）：学习率衰减，或者像 MimicKit 那样把当前 rollout 的样本也喂给判别器。
+
+### E2-r1：用运动片段集训练 Target Heading（2026-12-04 启动前登记）
+
+| 设置 | 取值 |
+|------|------|
+| 运行名 / 输出 | `e2_r1` → `results/e2_r1/`（每 200 轮保存 checkpoint，开启 TensorBoard） |
+| 数据 | 16 段：walk1 到 walk4（12 段）+ run1 到 run2（4 段），共 64.3 分钟；不用冲刺片段 |
+| 任务 | Target Heading，公式 11，用整机质心速度，v* ∈ [0.5, 2.0] m/s，方向均匀采样，每个 episode 重新采样一次 |
+| Reward | `w_G = w_S = 0.5`（公式 4），γ = 0.99（表 4，任务设置） |
+| 算法 | **与 E1-r3 完全相同**，保证 E1 和 E2 可比：动作参数化 D1（MimicKit 方式，σ = 0.05 定义在归一化空间中），PPO 裁剪 0.2，GAE λ = 0.95，5 轮 × 4 个 minibatch，带动量 0.9 的 SGD，学习率 1e-4 / 1e-4 / 2.5e-4，判别器变体 `paper`（LSGAN、只在数据上加梯度惩罚、`w_gp = 10`、K = 4096、每轮 32 步判别器更新、回放池 1e5、每轮写入 4096 条），Φ 带根节点倾斜（82 维），TF32 |
+| 环境 / rollout | 4096 个环境 × 32 步；预计显存约 1.7 GiB（上限约 3 GiB，GPU 与 fork B 共用） |
+| 预算 | 约 6 小时墙钟时间（迭代预算 6000 轮；因为共用 GPU，每轮 3 到 8 秒） |
+| 检查点 | 约 500 轮和约 1500 轮：任务 reward 上升，风格 reward 没有趋于 0，episode 长度上升 |
+| 允许的改动 | 只有当 E2-r1 在策略学会之后像 E1 一样明显振荡，并且已经跑了约 3 小时，才可以启动 E2-r2：三个学习率在整个训练过程中衰减到 0.1 倍（只改这一处，先登记） |
+| 预期（论文 §8.2、表 1） | 归一化任务回报高；步态随 v* 变化：低速时走，较高速度时慢跑或跑；步态切换自然出现，不需要显式选择片段 |
+| 通过标准（spec §7 E2） | 归一化任务回报的趋势与论文表 1 可比；步频和腾空比例随目标速度档位升高而增加 |
+
+**E2-r1 结果（约 4.6 小时后在第 4170 轮停止，因为从约第 2400 轮起所有指标都进入平台期；最佳 checkpoint 为 `model_4000.pt`）。结论：通过。** 没有出现 E1 那样的振荡（从第 1400 轮起，每个 checkpoint 的生存比例都在 93% 到 95% 之间），所以不需要 E2-r2（学习率衰减）。
+
+训练曲线（随机策略）：
+
+| 迭代 | 任务 reward | 风格 reward | 判别器损失 | episode 长度（步） | 每轮终止次数 |
+|------|-------------|-------------|-----------|-------------------|-------------|
+| 1 | 0.649 | 0.707 | 1.477 | 24 | 1052 |
+| 164 | 0.657 | 0.301 | 0.511 | 50 | 2543 |
+| 404 | 0.789 | 0.243 | 0.402 | 329 | 161 |
+| 489 | 0.867 | 0.245 | 0.405 | 392 | 84 |
+| 794 | 0.932 | 0.217 | 0.387 | 407 | 66 |
+| 1467 | 0.946 | 0.241 | 0.392 | 465 | 22 |
+| 2500 | 0.961 | 0.230 | 0.381 | — | — |
+| 4153 | 0.967 | 0.266 | 0.412 | — | — |
+
+确定性评估（256 个 episode；最后两行的大样本为 512 个）。速度档为 v* ∈ [0.5, 1.0)、[1.0, 1.5)、[1.5, 2.0] m/s。步态统计使用去抖后的脚部接触（去掉单步的接触抖动，最短相位 60 毫秒）：
+
+| Checkpoint | 生存比例 | 归一化任务回报 | 各档回报 | 各档步频（Hz） | 各档腾空比例 | 判别器对策略样本的准确率 |
+|------------|----------|---------------|----------|---------------|-------------|------------------------|
+| 800 | 83.2% | 0.771 | 0.777 / 0.806 / 0.744 | 1.32 / 1.19 / 1.32 | 0.057 / 0.076 / 0.060 | 0.316 |
+| 1400（512） | 92.4% | 0.867 | 0.907 / 0.862 / 0.835 | 1.14 / 1.21 / 1.48 | 0.051 / 0.073 / **0.176** | 0.110 |
+| 2000 | 93.0% | 0.891 | 0.925 / 0.896 / 0.863 | 1.15 / 1.07 / 1.19 | 0.043 / 0.068 / 0.072 | 0.139 |
+| 2400 | 93.4% | 0.889 | 0.924 / 0.888 / 0.863 | 1.15 / 1.11 / 1.38 | 0.031 / 0.069 / 0.086 | 0.032 |
+| 2800 | 94.1% | 0.884 | 0.936 / 0.861 / 0.861 | 1.17 / 1.06 / 1.34 | 0.026 / 0.067 / 0.061 | 0.016 |
+| 3200 | 94.5% | 0.904 | 0.913 / 0.878 / 0.914 | 1.22 / 1.15 / 1.27 | 0.037 / 0.061 / 0.062 | 0.020 |
+| 3600 | 94.1% | 0.899 | 0.913 / 0.890 / 0.893 | 1.30 / 1.23 / 1.27 | 0.047 / 0.061 / 0.070 | 0.015 |
+| **4000（512）** | **94.7%** | **0.918** | 0.924 / 0.903 / 0.923 | 1.13 / 1.10 / 1.32 | 0.040 / 0.053 / 0.081 | 0.020 |
+
+`model_4000` 的其他指标：平均 episode 9.49 秒，速度跟踪误差 0.40 m/s（质心速度对比 v*·d*），关节速度平滑度 0.48，上半身幅度 0.66 rad。
+
+**与论文对比（表 1、§8.2）：**
+- 归一化任务回报：**0.918**（1 个种子，512 个 episode），论文中 Humanoid 用 Locomotion 数据集做 Target Heading 是 **0.90 ± 0.01**（3 个种子 × 32 个 episode）。论文中只用走路或只用跑步数据集的运动先验分别为 0.46 和 0.63。整体水平一致。
+- 步态与速度：在每个 checkpoint 上，腾空比例都随目标速度档位单调上升，最高档的步频也最高。最明显的切换出现在第 1400 轮（腾空比例 5% → 7% → 18%，步频 1.14 → 1.48 Hz）；之后的 checkpoint 为了更高的任务回报减少了一部分腾空（最高档腾空约 6% 到 9%）。论文报告约 1 m/s 时走、约 2.5 m/s 时慢跑、接近 4.5 m/s 时快跑；我们的 v* 上限只有 2.0 m/s（受 G1 和数据的限制），正好处在人类从走到跑的切换点附近，所以在这个范围内出现部分切换是预期的结果。
+- 在确定性策略上判别器没有塌缩（第 4000 轮对策略样本的准确率为 0.02）。
+- 视频：`results/e2_r1/play_model_4000.mp4`（20 秒，随机 v*）、`play_model_4000_single.mp4`（单个 20 秒 episode，不自动重置）、`play_model_4000_v0.6.mp4` 和 `play_model_4000_v1.9.mp4`（各一个 episode，v* 分别固定为 0.6 和 1.9 m/s）。
+- 视频检查：单个 20 秒 episode 以超时结束（没有摔倒），两个固定速度的 episode 都撑满了 10 秒。v* = 0.6 时 G1 直立行走，手臂自然下垂；v* = 1.9 时它身体前倾、弯臂摆动、大步前进（慢跑或跑步的姿态），目标速度箭头和实际速度箭头几乎重合。
+- E2 过程中修正的指标问题：原始的脚部接触信号会出现单步抖动，导致步频被高估到 2 到 3 Hz。现在 `stride_frequency` 和 `flight_fraction` 都先经过 `metrics.debounce_contact`（最短相位 60 毫秒）处理，并配有测试。

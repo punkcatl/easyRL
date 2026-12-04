@@ -37,6 +37,8 @@ class PlayArgs:
   """Video of ONE episode without auto-reset: recording stops at the first fall or
   time-out, so a fall cannot be hidden by a reset. The episode limit is raised to
   ``seconds``."""
+  speed: float | None = None
+  """Fix the Target Heading speed v* (e.g. 0.6 to see walking, 1.9 to see running)."""
   output: Path | None = None
   """mp4 path (default: <checkpoint dir>/play.mp4)."""
 
@@ -65,6 +67,7 @@ def main(args: PlayArgs) -> None:
     debug_vis=True,
     action_param=run_cfg.get("action_param", "mjlab" if args.checkpoint else "mimickit"),
     episode_length_s=max(args.seconds, 10.0) if args.single_episode else 10.0,
+    speed_range=(args.speed, args.speed) if args.speed is not None else (0.5, 2.0),
   )
   obs, _ = env.reset()
   act_dim = env.action_manager.total_action_dim

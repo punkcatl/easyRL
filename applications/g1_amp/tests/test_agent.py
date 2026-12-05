@@ -204,3 +204,26 @@ def test_evaluate_pipeline(tmp_path):
             "joint_velocity_smoothness", "upper_body_amplitude_rad"):
     assert k in res, k
   assert (tmp_path / "m.json").exists()
+
+
+def test_no_replay_uses_current_iteration_only(monkeypatch):
+  torch.manual_seed(0)
+  agent = AMPAgent(FakeEnv(), demo_sampler, small_cfg(use_replay=False))
+  seen = []
+  import g1_amp.agent.ppo_amp as mod
+
+  real_loss = mod.discriminator_loss
+
+  def spy(disc, demo, agent_batch, *a, **k):
+    seen.append(agent_batch.clone())
+    return real_loss(disc, demo, agent_batch, *a, **k)
+
+  monkeypatch.setattr(mod, "discriminator_loss", spy)
+  data = agent.collect()
+  trans = torch.cat([data["phi_s"], data["phi_s1"]], -1).flatten(0, 1)
+  agent.update_discriminator(trans)
+  assert len(agent.replay) == 0
+  rows = {tuple(r.tolist()) for r in trans}
+  assert seen and all(tuple(r.tolist()) in rows for b in seen for r in b)  # only current transitions
+  agent.train_iteration()
+  assert len(agent.replay) == 0  # nothing is ever pushed

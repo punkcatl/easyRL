@@ -61,6 +61,9 @@ class AMPConfig:
   disc_epochs: int = 1  # D steps per iteration = disc_epochs * samples / K
   replay_capacity: int = 100_000  # Table 4
   replay_push_per_iter: int = 4096
+  use_replay: bool = True
+  """False (ablation E3c): D's policy samples come only from the current
+  iteration's transitions; the replay buffer B is not used."""
   mimickit_reward_scale: float = 2.0
   # PPO
   gamma: float = 0.99  # Table 4 (tasks); 0.95 for single-clip imitation
@@ -216,7 +219,10 @@ class AMPAgent:
     for _ in range(steps):
       demo_s, demo_s1 = self.demo_sampler(c.disc_batch_size)
       demo = torch.cat([demo_s, demo_s1], -1).to(self.device)
-      agent = self.replay.sample(c.disc_batch_size)
+      if c.use_replay:
+        agent = self.replay.sample(c.disc_batch_size)
+      else:  # current iteration only (no replay buffer)
+        agent = agent_trans[torch.randint(0, n, (c.disc_batch_size,), device=self.device)]
       loss, info = discriminator_loss(self.disc, demo, agent, c.w_gp, c.variant, c.logit_reg)
       self.disc_opt.zero_grad()
       loss.backward()
@@ -278,8 +284,9 @@ class AMPAgent:
     r_style = self.style_rewards(flat_trans).view_as(data["r_task"])
     rewards = c.w_G * data["r_task"] + c.w_S * r_style  # Eq. 4
 
-    k = min(c.replay_push_per_iter, flat_trans.shape[0])
-    self.replay.push(flat_trans[torch.randperm(flat_trans.shape[0], device=self.device)[:k]])
+    if c.use_replay:
+      k = min(c.replay_push_per_iter, flat_trans.shape[0])
+      self.replay.push(flat_trans[torch.randperm(flat_trans.shape[0], device=self.device)[:k]])
     logs = self.update_discriminator(flat_trans)
 
     adv, ret = compute_gae(rewards, data["val"], data["next_val"], data["term"], data["done"], c.gamma, c.lam)

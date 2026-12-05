@@ -85,3 +85,22 @@ def test_stride_frequency_robust_to_chatter():
   assert M.stride_frequency(noisy, DT, debounce_steps=1) > 2.0  # raw count is inflated
   assert M.stride_frequency(noisy, DT) == pytest.approx(M.stride_frequency(clean, DT), abs=0.15)
   assert M.flight_fraction(biped_contact(1.0, duty=0.6) ^ (rng.random((500, 2)) < 0.03)) < 0.01
+
+
+def test_e4_summarize_warmup_and_leg_subset():
+  from g1_amp.scripts.e4_compare import _summarize
+
+  T, N, dt = 100, 2, 0.02
+  head = np.tile(np.array([1.0, 0.0]), (T, N, 1))
+  com = head * 1.0
+  com[:25] = 0.0  # first 0.5 s standing still (start-up transient)
+  qd = np.zeros((T, N, 29))
+  qd[::2, :, 15] = 1.0  # a shoulder joint chatters; legs are smooth
+  rec = {"com": com, "cmd": head * 1.0, "q": np.zeros((T, N, 29)), "qd": qd, "heading": head}
+  alive = np.ones((T, N), bool)
+  res = _summarize(rec, alive, np.zeros(N, bool), JOINT_NAMES, 1.0, dt, warmup_s=0.5)
+  assert res["track"] == pytest.approx(0.0) and res["speed_ratio"] == pytest.approx(1.0)  # transient excluded
+  assert res["smooth_legs"] == pytest.approx(0.0) and res["smooth_all"] > 0.0
+  assert res["len"] == pytest.approx(T * dt) and res["survival"] == 1.0
+  res0 = _summarize(rec, alive, np.zeros(N, bool), JOINT_NAMES, 1.0, dt, warmup_s=0.0)
+  assert res0["speed_ratio"] == pytest.approx(0.75)

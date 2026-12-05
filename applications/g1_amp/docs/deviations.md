@@ -1,6 +1,6 @@
 # AMP Reproduction: Paper vs. MimicKit vs. Ours
 
-Every difference between the AMP paper (Peng et al., 2021), the authors' current code ([xbpeng/MimicKit](https://github.com/xbpeng/MimicKit)), and this reproduction, as of Milestone 3. The paper is the default; MimicKit's choices are available with `--variant mimickit`.
+Every difference between the AMP paper (Peng et al., 2021), the authors' current code ([xbpeng/MimicKit](https://github.com/xbpeng/MimicKit)), and this reproduction, as of Milestone 6 (E1–E4). The paper is the default; MimicKit's choices are available with `--variant mimickit`.
 
 ## 1. Paper vs. MimicKit (switchable)
 
@@ -58,11 +58,22 @@ Every difference between the AMP paper (Peng et al., 2021), the authors' current
 | PPO clip 0.02 (paper) | Froze the policy in E1-r1; replaced by 0.2 from E1-r2 (section 2) |
 | No root height in the policy observation | Height is implicit in the foot positions on flat ground; revisit if balance is poor |
 
+## 5. Ablation Switches and Evaluation Choices
+
+| Item | Setting | Notes |
+|------|---------|-------|
+| `--agent.w-gp 0` | No gradient penalty | E3a |
+| `--variant mimickit` | MimicKit variant (section 1) | E3b; **partial**, no 10-step discriminator history |
+| `--agent.no-use-replay` | D's policy samples come only from the current iteration (no buffer B) | E3c |
+| Evaluation | Deterministic policy mean, 10 s episodes from RSI states, 256 episodes per checkpoint (512 for final E2 rows) | Survival = fraction of episodes without early termination |
+| Gait statistics | Foot contact of the ankle roll links, debounced (contact or air phases shorter than 60 ms removed) | Raw contact flags flicker for single control steps and inflated stride frequency to 2–3 Hz |
+| E4 vs. g1_mjlab | Straight walking at 0.5 and 1.0 m/s, metrics after a 2 s warm-up; g1_mjlab without DR and pushes, reset-mode events kept | Setups differ: 12 actuated leg joints with held waist/arms vs. 29 actuated joints |
+
 ---
 
 # AMP 复现：论文、MimicKit 与本实现的差异
 
-截至第 3 个节点，AMP 论文（Peng 等，2021）、作者当前代码（[xbpeng/MimicKit](https://github.com/xbpeng/MimicKit)）与本复现之间的所有差异。默认按论文实现；MimicKit 的做法可以通过 `--variant mimickit` 切换。
+截至第 6 个节点（E1–E4），AMP 论文（Peng 等，2021）、作者当前代码（[xbpeng/MimicKit](https://github.com/xbpeng/MimicKit)）与本复现之间的所有差异。默认按论文实现；MimicKit 的做法可以通过 `--variant mimickit` 切换。
 
 ## 1. 论文与 MimicKit（可切换）
 
@@ -119,3 +130,14 @@ Every difference between the AMP paper (Peng et al., 2021), the authors' current
 |------|------|
 | PPO 裁剪阈值 0.02（论文） | 在 E1-r1 中冻结了策略；从 E1-r2 起改为 0.2（见第 2 节） |
 | 策略观测中没有根节点高度 | 在平地上，脚的位置已经隐含了高度；如果平衡表现差再考虑 |
+
+## 5. 消融开关和评估方法上的选择
+
+| 项目 | 设置 | 说明 |
+|------|------|------|
+| `--agent.w-gp 0` | 不加梯度惩罚 | E3a |
+| `--variant mimickit` | MimicKit 变体（第 1 节） | E3b；**部分实现**，没有 10 步判别器历史 |
+| `--agent.no-use-replay` | 判别器的策略样本只取自本轮（不用回放池 B） | E3c |
+| 评估 | 确定性策略均值，从 RSI 状态开始的 10 秒 episode，每个 checkpoint 256 个 episode（E2 最终几行为 512 个） | 生存比例 = 没有提前终止的 episode 所占比例 |
+| 步态统计 | 双踝 roll 连杆的脚部接触，经过去抖（去掉短于 60 毫秒的接触或离地相） | 原始接触信号会出现单步抖动，曾把步频高估到 2 到 3 Hz |
+| E4 对比 g1_mjlab | 以 0.5 和 1.0 m/s 直线行走，指标只统计 2 秒预热之后；g1_mjlab 不加域随机化和推扰，保留 reset 模式的事件 | 两边设置不同：驱动 12 个腿部关节、锁住腰和手臂，对比驱动全部 29 个关节 |

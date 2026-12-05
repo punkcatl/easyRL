@@ -247,6 +247,58 @@ Deterministic evaluation (256 episodes; 512 for the final rows). Speed bins are 
 - Video check: the single 20 s episode ends by time-out (no fall), and both fixed-speed episodes last the full 10 s. At v* = 0.6 the G1 walks upright with the arms hanging; at v* = 1.9 it leans forward, swings bent arms and takes long strides (jog/run posture), with the target and actual velocity arrows nearly overlapping.
 - Metric fix during E2: raw foot-contact flags flicker for single control steps, which inflated stride frequency to 2–3 Hz. `metrics.debounce_contact` (60 ms minimum phase) is now applied in `stride_frequency` and `flight_fraction`, with tests.
 
+### E3: ablations on E2 (logged 2026-12-05, before launching E3a)
+
+Three runs, each **identical to E2-r1 except one change**, 2500 iterations each (E2-r1 plateaued around 2400), run one at a time. All compared with E2-r1's own checkpoints at matched iterations (1000 / 2000 / 2400) using the same 256-episode deterministic evaluation. Common command: `--experiment e2 --num-envs 4096 --agent.clip 0.2 --action-param mimickit --iterations 2500 --save-every 200`.
+
+| Run | Single change | Flag | Paper / question |
+|-----|---------------|------|------------------|
+| E3a `e3_nogp` | No gradient penalty, `w_gp = 0` | `--agent.w-gp 0` | Paper (§5.4, ablation): without the penalty training becomes unstable and motion quality drops |
+| E3b `e3_mimickit` | MimicKit variant: BCE loss, `−log(1 − D)` × 2 reward, gradient penalty on data and policy samples averaged, logit-weight L2 0.01, D weight decay 1e-4, root height in Phi (83-D). **Partial**: MimicKit's 10-step discriminator history is not implemented | `--variant mimickit` | How much do the authors' later code changes matter? |
+| E3c `e3_noreplay` | D's policy samples drawn only from the current iteration's transitions (no replay buffer B) | `--agent.no-use-replay` | Paper (§6.3): the buffer stabilizes training by keeping D from overfitting the latest policy |
+
+Reported per run: training curves (task/style reward, episode length), deterministic D accuracy and evaluation at 1000 / 2000 / 2400 / final, and a short verdict. Expected: (a) worse or unstable; (b) similar overall, possibly different reward scale; (c) worse or more oscillating.
+
+### E4: AMP (E2-r1 `model_4000`) vs. g1_mjlab round 17 (`results_r17/model_2998.pt`), 2026-12-05
+
+Script `python -m g1_amp.scripts.e4_compare` (g1_mjlab used read-only through its own env config in play mode, fixed straight command, reset-mode events only, i.e. no DR and no pushes; its checkpoint loaded with mjlab's rsl-rl runner). 64 deterministic episodes of 10 s per speed, walking straight; metrics on the steady state after a 2 s warm-up (AMP starts from random mocap states, g1_mjlab from its default stance). Output: `results/e4/e4_metrics.json`, figure `docs/figures/e4_side_by_side.png`.
+
+| Metric | 0.5 m/s AMP | 0.5 m/s g1_mjlab | 1.0 m/s AMP | 1.0 m/s g1_mjlab |
+|--------|-------------|------------------|-------------|------------------|
+| Velocity-tracking error (m/s, COM vs. command) | 0.229 | **0.033** | 0.257 | **0.077** |
+| Forward-speed ratio | 1.02 | 0.97 | 0.81 | 0.96 |
+| Survival over 10 s | 98.4% | 100% | 87.5% | 100% |
+| Joint-velocity smoothness, all 29 joints (mean abs Δq̇) | 0.240 | **0.143** | 0.287 | 0.270 |
+| Joint-velocity smoothness, 12 leg joints | 0.364 | **0.315** | **0.435** | 0.582 |
+| Upper-body amplitude (rad, waist + arms) | **0.55** | 0.019 | **0.54** | 0.030 |
+
+**Setups differ, read accordingly:** g1_mjlab round 17 actuates 12 leg joints with the waist and arms PD-held, uses a gait phase clock and a hand-shaped velocity-tracking reward with domain randomization; AMP actuates all 29 joints, has no phase clock, and gets only half its reward from the task (the other half is style). The "all joints" smoothness favors g1_mjlab because 17 of its joints are held still; the leg-only column is the fairer comparison.
+
+**Verdict:** the hand-tuned tracker follows the commanded velocity 3–7× more precisely and never falls at these speeds. AMP produces visibly human-like whole-body motion (arm swing ~0.54 rad vs. locked arms ~0.02–0.03 rad; see the figure) and, at 1.0 m/s, smoother leg motion, but tracks speed less precisely (part of the error is the natural lateral COM sway of a human gait) and is less robust at 1.0 m/s (87.5% vs. 100%).
+
+**E3 results (2026-12-05/06).** All three runs completed 2500 iterations; evaluations are 256 deterministic episodes per checkpoint. GPU was shared with fork B's SuperMimic S3/S4 runs (6–10 s per iteration). E3b's `config.json` was written before the variant settings were applied (fixed in `train.py`; the file was corrected by hand, and the checkpoint `cfg` was always correct). Figure: `docs/figures/e3_curves.png`.
+
+| Run | Iteration | Survival | Norm. task return | D acc on deterministic policy | Flight fraction per speed bin | Joint-vel. smoothness | Upper-body amplitude (rad) |
+|-----|-----------|----------|-------------------|-------------------------------|-------------------------------|-----------------------|----------------------------|
+| E2-r1 (paper) | 1000 | 86.7% | 0.805 | 0.068 | 5.0% / 6.3% / 4.9% | 0.453 | 0.63 |
+| E2-r1 (paper) | 2000 | 93.0% | 0.891 | 0.139 | 4.3% / 6.8% / 7.2% | 0.453 | 0.74 |
+| E2-r1 (paper) | 2400 | 93.4% | 0.889 | 0.032 | 3.1% / 6.9% / 8.6% | 0.517 | 0.68 |
+| E3a w_gp = 0 | 1000 | 92.6% | 0.881 | 0.727 | 3.8% / 7.2% / 6.2% | 0.579 | 0.90 |
+| E3a w_gp = 0 | 2000 | 94.5% | 0.914 | 0.577 | 4.4% / 6.8% / 10.5% | 0.683 | 0.95 |
+| E3a w_gp = 0 | 2400 | 94.9% | 0.922 | 0.711 | 3.2% / 6.6% / 4.3% | 0.702 | 0.94 |
+| E3b MimicKit (partial) | 1000 | 93.8% | 0.777 | 0.450 | 4.2% / 3.2% / 3.6% | 0.396 | 0.62 |
+| E3b MimicKit (partial) | 2000 | 96.9% | 0.901 | 0.476 | 2.8% / 3.1% / 3.4% | 0.497 | 0.72 |
+| E3b MimicKit (partial) | 2400 | 97.7% | 0.938 | 0.976 | 2.7% / 3.1% / 5.0% | 0.554 | 0.65 |
+| E3c no replay | 1000 | 89.5% | 0.804 | 0.169 | 5.8% / 7.2% / 4.9% | 0.434 | 0.71 |
+| E3c no replay | 2000 | 95.3% | 0.901 | 0.062 | 1.9% / 6.1% / 9.2% | 0.452 | 0.74 |
+| E3c no replay | 2400 | 96.1% | 0.909 | 0.046 | 1.1% / 6.1% / 5.9% | 0.419 | 0.73 |
+
+**Verdicts** (one seed each; D accuracy = fraction of deterministic-policy transitions that the run's own discriminator classifies as policy; lower = the motion looks more like the data):
+
+- **E3a, no gradient penalty: paper claim reproduced for motion quality, not for task return.** D overpowers the policy: its loss falls to 0.015, the data-gradient norm grows 20× (0.98 vs. 0.048), the style reward collapses from ~0.24 to 0.03, and D recognizes 58–73% of the deterministic policy's transitions (E2-r1: 3–14%). The motion is jerkier (joint-velocity smoothness 0.70 vs. 0.52 at 2400) with larger, flailing arm motion (0.94 vs. 0.68 rad), and the speed-dependent flight pattern disappears at 2400. Task return is slightly *higher* (0.922 vs. 0.889) because, with the style reward near zero, the policy effectively optimizes the task alone. The paper reports unstable training and worse motion; here training stays stable in task terms but the style objective is lost.
+- **E3b, MimicKit variant (partial, no 10-step history): better robustness and return, weaker style and no gait transition.** Highest survival (97.7%) and return (0.938) at 2400, but the task reward oscillates with a short period during training, D accuracy rises to 0.98 at 2400 (its BCE discriminator separates policy from data), and the flight fraction is flat across speed bins (3–5%), so the walk-to-run trend of E2 is not reproduced. Its D accuracy is not strictly comparable with the LSGAN runs (different loss), but within the run it shows D winning.
+- **E3c, no replay buffer: no measurable effect at our scale; paper claim not reproduced.** All metrics match E2-r1 within run-to-run noise (return 0.909 vs. 0.889, D accuracy 0.05 vs. 0.03, same flight trend). Probable reason: each iteration provides ~131k policy transitions from 4096 parallel environments, so D already sees a broad sample of the current policy, whereas the paper's 4096-sample CPU batches made overfitting to the latest batch much easier.
+
 ---
 
 # G1 AMP 训练日志
@@ -497,3 +549,55 @@ Deterministic evaluation (256 episodes; 512 for the final rows). Speed bins are 
 - 视频：`results/e2_r1/play_model_4000.mp4`（20 秒，随机 v*）、`play_model_4000_single.mp4`（单个 20 秒 episode，不自动重置）、`play_model_4000_v0.6.mp4` 和 `play_model_4000_v1.9.mp4`（各一个 episode，v* 分别固定为 0.6 和 1.9 m/s）。
 - 视频检查：单个 20 秒 episode 以超时结束（没有摔倒），两个固定速度的 episode 都撑满了 10 秒。v* = 0.6 时 G1 直立行走，手臂自然下垂；v* = 1.9 时它身体前倾、弯臂摆动、大步前进（慢跑或跑步的姿态），目标速度箭头和实际速度箭头几乎重合。
 - E2 过程中修正的指标问题：原始的脚部接触信号会出现单步抖动，导致步频被高估到 2 到 3 Hz。现在 `stride_frequency` 和 `flight_fraction` 都先经过 `metrics.debounce_contact`（最短相位 60 毫秒）处理，并配有测试。
+
+### E3：在 E2 上做消融（2026-12-05 启动 E3a 之前登记）
+
+三次运行，每次都**与 E2-r1 完全相同，只改一处**，各跑 2500 轮（E2-r1 大约在第 2400 轮进入平台期），依次运行。都与 E2-r1 自身在相同迭代次数（1000 / 2000 / 2400）的 checkpoint 对比，评估方式同样是 256 个确定性 episode。共同的命令参数：`--experiment e2 --num-envs 4096 --agent.clip 0.2 --action-param mimickit --iterations 2500 --save-every 200`。
+
+| 运行 | 唯一改动 | 参数 | 论文结论 / 要回答的问题 |
+|------|----------|------|------------------------|
+| E3a `e3_nogp` | 去掉梯度惩罚，`w_gp = 0` | `--agent.w-gp 0` | 论文（§5.4，消融）：没有梯度惩罚时训练不稳定，动作质量下降 |
+| E3b `e3_mimickit` | MimicKit 变体：BCE 损失、`−log(1 − D)` × 2 的 reward、梯度惩罚在数据和策略样本上取平均、输出层权重 L2 0.01、判别器权重衰减 1e-4、Φ 加入根节点高度（83 维）。**部分实现**：没有实现 MimicKit 的 10 步判别器历史 | `--variant mimickit` | 作者后来在代码里做的改动影响有多大？ |
+| E3c `e3_noreplay` | 判别器的策略样本只取自本轮的转移（不用回放池 B） | `--agent.no-use-replay` | 论文（§6.3）：回放池防止判别器过拟合最新策略，从而让训练更稳定 |
+
+每次运行报告：训练曲线（任务/风格 reward、episode 长度），第 1000 / 2000 / 2400 / final 轮的确定性判别器准确率和评估结果，以及简短结论。预期：(a) 更差或不稳定；(b) 整体相近，reward 的尺度可能不同；(c) 更差或振荡更明显。
+
+### E4：AMP（E2-r1 的 `model_4000`）对比 g1_mjlab 第 17 轮（`results_r17/model_2998.pt`），2026-12-05
+
+脚本 `python -m g1_amp.scripts.e4_compare`（g1_mjlab 只读使用：用它自己的环境配置（play 模式），固定直行指令，只保留 reset 模式的事件，即不加域随机化、不加推扰；它的 checkpoint 用 mjlab 的 rsl-rl runner 加载）。每个速度跑 64 个 10 秒的确定性 episode，直线行走；指标只统计 2 秒预热之后的稳态（AMP 从随机动捕状态开始，g1_mjlab 从默认站姿开始）。输出：`results/e4/e4_metrics.json`，图片 `docs/figures/e4_side_by_side.png`。
+
+| 指标 | 0.5 m/s AMP | 0.5 m/s g1_mjlab | 1.0 m/s AMP | 1.0 m/s g1_mjlab |
+|------|-------------|------------------|-------------|------------------|
+| 速度跟踪误差（m/s，质心速度对比指令） | 0.229 | **0.033** | 0.257 | **0.077** |
+| 前进速度比 | 1.02 | 0.97 | 0.81 | 0.96 |
+| 10 秒生存比例 | 98.4% | 100% | 87.5% | 100% |
+| 关节速度平滑度，全部 29 个关节（平均 abs Δq̇） | 0.240 | **0.143** | 0.287 | 0.270 |
+| 关节速度平滑度，12 个腿部关节 | 0.364 | **0.315** | **0.435** | 0.582 |
+| 上半身幅度（rad，腰 + 手臂） | **0.55** | 0.019 | **0.54** | 0.030 |
+
+**两边的设置不同，解读时要注意：** g1_mjlab 第 17 轮只驱动 12 个腿部关节，腰和手臂用 PD 锁住，使用步态相位时钟和手工设计的速度跟踪 reward，并加了域随机化；AMP 驱动全部 29 个关节，没有相位时钟，只有一半的 reward 来自任务（另一半是风格）。“全部关节”的平滑度对 g1_mjlab 有利，因为它有 17 个关节保持不动；只看腿部关节的那一行比较更公平。
+
+**结论：** 手调的跟踪策略对指令速度的跟踪精度高 3 到 7 倍，在这些速度下从不摔倒。AMP 产生了明显像人的全身动作（手臂摆动约 0.54 rad，而锁死的手臂只有约 0.02 到 0.03 rad；见图），并且在 1.0 m/s 时腿部动作更平滑，但速度跟踪不够精确（部分误差来自人类步态中质心的自然左右摆动），在 1.0 m/s 时稳定性也较差（87.5% 对 100%）。
+
+**E3 结果（2026-12-05/06）。** 三次运行都完成了 2500 轮；每个 checkpoint 用 256 个确定性 episode 评估。GPU 与 fork B 的 SuperMimic S3/S4 共用（每轮 6 到 10 秒）。E3b 的 `config.json` 是在变体设置生效之前写出的（`train.py` 已修复；该文件已手动更正，checkpoint 中的 `cfg` 一直是正确的）。图：`docs/figures/e3_curves.png`。
+
+| 运行 | 迭代 | 生存比例 | 归一化任务回报 | 判别器在确定性策略上的准确率 | 各速度档腾空比例 | 关节速度平滑度 | 上半身幅度（rad） |
+|------|------|----------|---------------|---------------------------|----------------|---------------|------------------|
+| E2-r1（论文设置） | 1000 | 86.7% | 0.805 | 0.068 | 5.0% / 6.3% / 4.9% | 0.453 | 0.63 |
+| E2-r1（论文设置） | 2000 | 93.0% | 0.891 | 0.139 | 4.3% / 6.8% / 7.2% | 0.453 | 0.74 |
+| E2-r1（论文设置） | 2400 | 93.4% | 0.889 | 0.032 | 3.1% / 6.9% / 8.6% | 0.517 | 0.68 |
+| E3a w_gp = 0 | 1000 | 92.6% | 0.881 | 0.727 | 3.8% / 7.2% / 6.2% | 0.579 | 0.90 |
+| E3a w_gp = 0 | 2000 | 94.5% | 0.914 | 0.577 | 4.4% / 6.8% / 10.5% | 0.683 | 0.95 |
+| E3a w_gp = 0 | 2400 | 94.9% | 0.922 | 0.711 | 3.2% / 6.6% / 4.3% | 0.702 | 0.94 |
+| E3b MimicKit（部分） | 1000 | 93.8% | 0.777 | 0.450 | 4.2% / 3.2% / 3.6% | 0.396 | 0.62 |
+| E3b MimicKit（部分） | 2000 | 96.9% | 0.901 | 0.476 | 2.8% / 3.1% / 3.4% | 0.497 | 0.72 |
+| E3b MimicKit（部分） | 2400 | 97.7% | 0.938 | 0.976 | 2.7% / 3.1% / 5.0% | 0.554 | 0.65 |
+| E3c 无回放池 | 1000 | 89.5% | 0.804 | 0.169 | 5.8% / 7.2% / 4.9% | 0.434 | 0.71 |
+| E3c 无回放池 | 2000 | 95.3% | 0.901 | 0.062 | 1.9% / 6.1% / 9.2% | 0.452 | 0.74 |
+| E3c 无回放池 | 2400 | 96.1% | 0.909 | 0.046 | 1.1% / 6.1% / 5.9% | 0.419 | 0.73 |
+
+**结论**（每组 1 个种子；判别器准确率 = 本次运行自己的判别器把确定性策略的转移判为“策略”的比例；越低说明动作越像数据）：
+
+- **E3a，不加梯度惩罚：论文关于动作质量的结论得到复现，但任务回报没有变差。** 判别器压过了策略：损失降到 0.015，在数据上的梯度范数增大约 20 倍（0.98 对 0.048），风格 reward 从约 0.24 塌缩到 0.03，判别器能识别出 58% 到 73% 的确定性策略转移（E2-r1 为 3% 到 14%）。动作更不平滑（第 2400 轮关节速度平滑度 0.70 对 0.52），手臂动作幅度更大、像在乱甩（0.94 对 0.68 rad），第 2400 轮时腾空比例随速度变化的规律也消失了。任务回报反而略*高*（0.922 对 0.889），因为风格 reward 接近零后，策略实际上只在优化任务。论文报告的是训练不稳定、动作变差；在我们这里，从任务角度看训练仍然稳定，但风格目标丢失了。
+- **E3b，MimicKit 变体（部分实现，没有 10 步历史）：稳定性和回报更好，但风格更弱，步态不再随速度切换。** 第 2400 轮的生存比例（97.7%）和回报（0.938）最高，但训练中任务 reward 有短周期的振荡，第 2400 轮判别器准确率升到 0.98（它的 BCE 判别器能把策略和数据分开），腾空比例在三个速度档之间基本持平（3% 到 5%），E2 中从走到跑的趋势没有复现。它的判别器准确率与 LSGAN 的运行不能严格比较（损失函数不同），但在本次运行内部说明判别器占了上风。
+- **E3c，不用回放池：在我们的规模下没有可测量的影响；论文结论没有复现。** 所有指标都和 E2-r1 在运行间噪声范围内一致（回报 0.909 对 0.889，判别器准确率 0.05 对 0.03，腾空比例趋势相同）。可能的原因：每轮有约 13.1 万条来自 4096 个并行环境的策略转移，判别器本来就能看到当前策略的大量样本；而论文在 CPU 上每轮只有 4096 个样本，更容易过拟合最新一批数据。

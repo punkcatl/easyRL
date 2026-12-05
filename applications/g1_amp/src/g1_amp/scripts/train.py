@@ -86,9 +86,10 @@ def main(args: TrainArgs) -> None:
     torch.backends.cudnn.allow_tf32 = True
   out = RESULTS / args.run_name
   out.mkdir(parents=True, exist_ok=True)
-  (out / "config.json").write_text(json.dumps(asdict(args), indent=2, default=str))
 
   env, lib, agent = build(args)
+  # Written after build(): apply_experiment() sets experiment/variant-specific agent values.
+  (out / "config.json").write_text(json.dumps(asdict(args), indent=2, default=str))
   if args.resume is not None:
     agent.load_state_dict(torch.load(args.resume, map_location=args.device, weights_only=False))
     print(f"[g1_amp] resumed from {args.resume} at iteration {agent.iteration}")

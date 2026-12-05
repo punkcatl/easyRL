@@ -91,6 +91,41 @@ Deterministic evaluation (friction 1.0, no randomization, no observation noise),
 
 The global root position drifts by about half a meter over minutes of walking (the body terms are re-anchored to the robot heading, and the global root terms have weight 0.5); body-relative tracking is tight. Video of the first 30 s: `results/s2_r1/s2_r1_final.mp4`.
 
+
+## Milestone 6: LAFAN1 controlled comparison (paper Figure 4a)
+
+### S3-r1 (SuperMimic) and S4-r1 (PPO-Sim), planned before running (2026-12-05)
+
+Both on all 40 LAFAN1 clips (2.45 h of motion), launched concurrently with the same 10 h wall-clock budget so both see the same GPU contention (plus fork A's AMP runs, ~2-4 GiB).
+
+- **S3-r1 (SuperMimic):** the S2 config: 2048 envs, buffer 1000 steps/env, world model 3x2048 with 10 x 2048 windows, `replay_ratio = 16` (0.2 update rounds per iteration), 1024 rollouts per policy update, H = 32, TF32, `torch.compile`, return-based resets (1 s bins per clip, ~8.8k bins), strict gap every 2000 iterations. Run dir `results/s3_r1/`.
+- **S4-r1 (PPO-Sim):** same task, observations, reward, termination, randomization, resets and evaluation; actor = SuperMimic's encoder + decoder as a Gaussian mean with learned std (init 1.0); critic = SuperMimic's (256, 128) with input normalization; BeyondMimic PPO (24 steps/env, 5 epochs x 4 minibatches, Adam 1e-3 adaptive KL 0.01, clip 0.2, entropy 0.005, value coef 1.0 clipped, γ 0.99, λ 0.95, grad norm 1.0). 4096 envs (2x SuperMimic, as in the paper) if memory allows, else 2048 (will be recorded). Run dir `results/s4_r1/`.
+- **S4 env count decision (at launch):** after S3 reached steady state the GPU had 4.12 GiB free (S3 ≈ 7.1 GiB); 4096 PPO envs (~3.5 GiB estimated) would leave no margin for the fluctuating AMP job, so S4 uses **2048 envs** (same as SuperMimic, not the paper's 2x). S4 started about 8 min after S3.
+- **Checkpoints:** every hour of wall clock: full checkpoint (keep latest 3) + `best.pt` (best training normalized return) + a policy snapshot kept for offline evaluation.
+- **Evaluation (offline, after training):** each hourly policy snapshot on all 40 clips from frame 0 (`evaluate.py --per-clip`): mean normalized return and failed clips → return-vs-wall-clock curves.
+- **Expectations (paper, H100):** SuperMimic reaches 0.82 within 1.2 h; PPO-Sim ends at 0.60 after 18 h on one GPU. On the shared A4000 we expect SuperMimic to be clearly ahead of PPO-Sim at matched wall clock; whether it reaches 0.82 within 10 h is open.
+- **Red flags:** NaN/inf, imagined return rising while simulator return falls, world-model error blowing up; for PPO, collapse (return or action std falling apart, KL spikes).
+
+
+### S3-r1 / S4-r1 results (2026-12-05)
+
+Both ran their full 10 h budget, concurrently, on the shared A4000. S3: 32,924 iterations (simulator steps of 2048 envs) = 6,583 update rounds. S4: 3,734 PPO iterations = 89,616 simulator steps of 2048 envs (about 2.7x S3's simulator steps). No NaN/inf, no world-model blow-up, no sign of model exploitation.
+
+Deterministic evaluation, every clip once from its first frame (40 clips), hourly policy snapshots:
+
+| Wall clock (h) | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|----|----|----|----|----|----|----|----|----|----|----|
+| S3 SuperMimic normalized return | 0.255 | 0.482 | 0.500 | 0.573 | 0.558 | 0.702 | 0.681 | 0.715 | **0.744** | 0.734 |
+| S3 clips reaching the end | 11 | 26 | 23 | 25 | 25 | 34 | 34 | 34 | 37 | 36 |
+| S4 PPO-Sim normalized return | 0.000 | 0.006 | 0.009 | 0.016 | 0.157 | 0.240 | 0.269 | 0.351 | **0.365** | 0.334 |
+| S4 clips reaching the end | 0 | 0 | 0 | 0 | 1 | 7 | 11 | 16 | 18 | 14 |
+
+- SuperMimic did **not** reach 0.82 within 10 h (best 0.744 at 9 h). Walking, running and sprinting clips score 0.76-0.87; the final failures are `dance1_subject1`, `fallAndGetUp1_subject1`, `fallAndGetUp2_subject3`, `jumps1_subject5`.
+- PPO-Sim at 10 h fails 26 of 40 clips (all fall-and-get-up clips, most dance and fight clips).
+- S3 training signals: world-model Loss/state on the policy's data 0.082 (0.5 h) → 0.042 (1 h) → 0.028 (3 h) → 0.017 (10 h); strict gap reward per step 0.02-0.10 (max 5.0), final-state error after 32 steps 2.79 (0.5 h) → 0.96 (1.8 h) → 0.43 (9.2 h).
+- S4 training signals: the adaptive KL schedule drove the learning rate from 1e-3 to its floor of 1e-5 within the first 2 h and it stayed there (KL ≈ 0.015-0.016 per update); action std 1.0 → 0.35.
+- Logging note: S4's `Sim/reward_per_step` includes the γ·V time-out bootstrap on truncation steps (slight overestimate); the offline evaluation is unaffected.
+
 ---
 
 # SuperMimic 训练日志
@@ -179,3 +214,36 @@ The global root position drifts by about half a meter over minutes of walking (t
 | 21699（最终） | 到达末尾 | 0.886 / 0.903 | 16/16 | 0.025 | 0.086 | 0.45 | 0.56 |
 
 连续行走几分钟后，根节点的全局位置会漂移约半米（连杆相关的 reward 项会对齐到机器人朝向，而全局根节点项的权重只有 0.5）；相对于身体的跟踪很紧。前 30 秒的视频：`results/s2_r1/s2_r1_final.mp4`。
+
+## 节点 6：LAFAN1 对照实验（论文图 4a）
+
+### S3-r1（SuperMimic）与 S4-r1（PPO-Sim），运行前计划（2026-12-05）
+
+两者都在全部 40 段 LAFAN1（共 2.45 小时动作）上训练，同时启动，墙钟预算都是 10 小时，因此两者面对相同的 GPU 竞争（另有 fork A 的 AMP 训练占用约 2 到 4 GiB）。
+
+- **S3-r1（SuperMimic）：** 沿用 S2 的配置：2048 个环境，回放池每个环境 1000 步，世界模型 3x2048、每次 10 x 2048 个窗口，`replay_ratio = 16`（每次迭代 0.2 轮更新），每次策略更新 1024 条轨迹，H = 32，TF32，`torch.compile`，按回报重置（每段片段按 1 秒分箱，共约 8800 个箱），每 2000 次迭代做一次严格差距评估。运行目录 `results/s3_r1/`。
+- **S4-r1（PPO-Sim）：** 任务、观测、reward、终止、随机化、重置和评估都与 SuperMimic 相同；actor 用 SuperMimic 的编码器加解码器作为高斯分布的均值，标准差可学习（初始 1.0）；critic 用 SuperMimic 的 (256, 128) 结构并加输入归一化；PPO 超参数按 BeyondMimic（每个环境 24 步，5 轮 x 4 个 minibatch，Adam 1e-3 按 KL 自适应、目标 0.01，裁剪 0.2，熵 0.005，价值系数 1.0 且裁剪，γ 0.99，λ 0.95，梯度范数 1.0）。显存允许时用 4096 个环境（与论文一样是 SuperMimic 的 2 倍），否则用 2048 个（会记录下来）。运行目录 `results/s4_r1/`。
+- **S4 环境数的决定（启动时）：** S3 进入稳定状态后 GPU 空闲 4.12 GiB（S3 约占 7.1 GiB）；4096 个 PPO 环境（估计约 3.5 GiB）会让波动的 AMP 任务没有余量，因此 S4 使用 **2048 个环境**（与 SuperMimic 相同，而不是论文中的 2 倍）。S4 比 S3 晚约 8 分钟启动。
+- **检查点：** 每隔 1 小时墙钟时间保存：完整检查点（保留最近 3 个）、`best.pt`（训练归一化回报最好的一个），以及一份策略快照（保留，用于离线评估）。
+- **评估（训练结束后离线进行）：** 每个小时的策略快照都在 40 段片段上各从第一帧评估一次（`evaluate.py --per-clip`）：平均归一化回报和失败的片段 → 回报随墙钟时间变化的曲线。
+- **预期（论文，H100）：** SuperMimic 在 1.2 小时内达到 0.82；PPO-Sim 在一张 GPU 上训练 18 小时最终为 0.60。在共用的 A4000 上，预期同样墙钟时间下 SuperMimic 明显领先 PPO-Sim；10 小时内能否达到 0.82 尚不确定。
+- **红旗信号：** NaN/inf，想象回报上升而仿真回报下降，世界模型误差发散；PPO 方面为训练崩溃（回报或动作标准差崩坏、KL 尖峰）。
+
+### S3-r1 / S4-r1 结果（2026-12-05）
+
+两者都在共用的 A4000 上同时运行，各自跑满 10 小时预算。S3：32,924 次迭代（2048 个环境的仿真步）= 6,583 轮更新。S4：3,734 次 PPO 迭代 = 2048 个环境的 89,616 个仿真步（约为 S3 仿真步数的 2.7 倍）。没有 NaN/inf，世界模型没有发散，也没有模型被钻空子的迹象。
+
+确定性评估，每段片段从第一帧各运行一次（共 40 段），使用每小时的策略快照：
+
+| 墙钟时间（小时） | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|----|----|----|----|----|----|----|----|----|----|----|
+| S3 SuperMimic 归一化回报 | 0.255 | 0.482 | 0.500 | 0.573 | 0.558 | 0.702 | 0.681 | 0.715 | **0.744** | 0.734 |
+| S3 到达末尾的片段数 | 11 | 26 | 23 | 25 | 25 | 34 | 34 | 34 | 37 | 36 |
+| S4 PPO-Sim 归一化回报 | 0.000 | 0.006 | 0.009 | 0.016 | 0.157 | 0.240 | 0.269 | 0.351 | **0.365** | 0.334 |
+| S4 到达末尾的片段数 | 0 | 0 | 0 | 0 | 1 | 7 | 11 | 16 | 18 | 14 |
+
+- SuperMimic 在 10 小时内**没有**达到 0.82（最好为 9 小时时的 0.744）。走、跑、冲刺类片段得分 0.76 到 0.87；最终失败的片段是 `dance1_subject1`、`fallAndGetUp1_subject1`、`fallAndGetUp2_subject3`、`jumps1_subject5`。
+- PPO-Sim 在 10 小时时 40 段中有 26 段失败（所有摔倒起身片段、大部分舞蹈和格斗片段）。
+- S3 训练信号：世界模型在策略数据上的 Loss/state 为 0.082（0.5 小时）→ 0.042（1 小时）→ 0.028（3 小时）→ 0.017（10 小时）；严格差距的每步 reward 差为 0.02 到 0.10（满分 5.0），32 步后最终状态误差 2.79（0.5 小时）→ 0.96（1.8 小时）→ 0.43（9.2 小时）。
+- S4 训练信号：按 KL 自适应的调度在前 2 小时内把学习率从 1e-3 降到下限 1e-5，之后一直停在下限（每次更新的 KL 约为 0.015 到 0.016）；动作标准差从 1.0 降到 0.35。
+- 日志说明：S4 的 `Sim/reward_per_step` 在截断步包含了 γ·V 的时间截断自举项（略有高估）；离线评估不受影响。

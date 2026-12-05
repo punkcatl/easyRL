@@ -57,6 +57,8 @@ def main() -> None:
   p.add_argument("--save-interval", type=int, default=None)
   p.add_argument("--gap-interval", type=int, default=None)
   p.add_argument("--hours", type=float, default=None, help="wall-clock budget")
+  p.add_argument("--save-every-hours", type=float, default=None,
+                 help="wall-clock checkpoints (latest 3 + best + policy snapshots) instead of --save-interval")
   args = p.parse_args()
 
   from mjlab.envs import ManagerBasedRlEnv
@@ -82,6 +84,8 @@ def main() -> None:
       repl[name] = getattr(args, name)
   if args.hours:
     repl["max_wall_seconds"] = args.hours * 3600.0
+  if args.save_every_hours:
+    repl["save_every_seconds"] = args.save_every_hours * 3600.0
   cfg = dataclasses.replace(cfg, **repl)
 
   log_dir = args.log_dir or APP_DIR / "results" / time.strftime("%Y-%m-%d_%H-%M-%S")

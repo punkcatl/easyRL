@@ -13,13 +13,14 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import glob
+import sys
 import time
 from pathlib import Path
 
 import torch
 
 from g1_supermimic.policy.policy_learner import PolicyLearnerCfg
-from g1_supermimic.runner.runner import RunnerCfg, SuperMimicRunner
+from g1_supermimic.runner.runner import NonFiniteError, RunnerCfg, SuperMimicRunner
 from g1_supermimic.task.tracking_cfg import supermimic_tracking_env_cfg
 from g1_supermimic.wm.wm_learner import WorldModelLearnerCfg
 
@@ -47,7 +48,15 @@ def main() -> None:
   p.add_argument("--log-dir", default=None)
   p.add_argument("--resume", default=None)
   p.add_argument("--smoke", action="store_true", help="CPU smoke run: 2 envs, 2 clips, tiny networks")
-  p.add_argument("--compile", action="store_true", help="torch.compile the FK and the dynamics MLP")
+  p.add_argument("--compile", action=argparse.BooleanOptionalAction, default=None,
+                 help="torch.compile the FK and the dynamics MLP (default: on for GPU runs, off for --smoke)")
+  p.add_argument("--tf32", action=argparse.BooleanOptionalAction, default=None, help="default: on for GPU runs")
+  p.add_argument("--wm-batch", type=int, default=None, help="windows per world-model batch (paper 2048)")
+  p.add_argument("--rollouts", type=int, default=None, help="imagined rollouts per policy update (paper 4096)")
+  p.add_argument("--log-interval", type=int, default=None)
+  p.add_argument("--save-interval", type=int, default=None)
+  p.add_argument("--gap-interval", type=int, default=None)
+  p.add_argument("--hours", type=float, default=None, help="wall-clock budget")
   args = p.parse_args()
 
   from mjlab.envs import ManagerBasedRlEnv
@@ -62,8 +71,18 @@ def main() -> None:
     motion = args.motion
   if args.max_iterations is not None:
     cfg = dataclasses.replace(cfg, max_iterations=args.max_iterations)
-  if args.compile:
-    cfg = dataclasses.replace(cfg, compile=True)
+  gpu = torch.cuda.is_available() and not args.smoke
+  repl = {"compile": gpu if args.compile is None else args.compile, "tf32": gpu if args.tf32 is None else args.tf32}
+  if args.wm_batch:
+    repl["wm"] = dataclasses.replace(cfg.wm, batch_size=args.wm_batch)
+  if args.rollouts:
+    repl["policy"] = dataclasses.replace(cfg.policy, batch_size=args.rollouts)
+  for name in ("log_interval", "save_interval", "gap_interval"):
+    if getattr(args, name) is not None:
+      repl[name] = getattr(args, name)
+  if args.hours:
+    repl["max_wall_seconds"] = args.hours * 3600.0
+  cfg = dataclasses.replace(cfg, **repl)
 
   log_dir = args.log_dir or APP_DIR / "results" / time.strftime("%Y-%m-%d_%H-%M-%S")
   device = "cpu" if args.smoke else ("cuda:0" if torch.cuda.is_available() else "cpu")
@@ -71,9 +90,27 @@ def main() -> None:
   runner = SuperMimicRunner(env, cfg, log_dir)
   if args.resume:
     runner.load(args.resume)
+  print(f"[INFO] cfg: {dataclasses.asdict(cfg)}", flush=True)
   print(f"[INFO] {len(runner.motion.motion_names)} clips, {runner.motion.duration_s / 3600:.2f} h; "
         f"update rounds per iteration (sim step) {runner.updates_per_env_step:.3f}; logging to {log_dir}")
-  runner.learn()
+  try:
+    runner.learn()
+  except (torch.OutOfMemoryError, RuntimeError) as e:
+    oom = isinstance(e, torch.OutOfMemoryError) or "NVML" in str(e) or "out of memory" in str(e)
+    if not oom and not isinstance(e, NonFiniteError):
+      raise
+    kind = "non-finite values" if isinstance(e, NonFiniteError) else "GPU out of memory"
+    print(f"[ERROR] {kind} at iteration {runner.iteration}: {str(e).splitlines()[0][:300]}", flush=True)
+    if oom:
+      print("[ERROR] With NVML broken, PyTorch reports OOM as an NVML assert. Reduce --num-envs, --wm-batch "
+            "or --rollouts, or wait for other GPU jobs.", flush=True)
+      torch.cuda.empty_cache()
+      try:
+        print(f"[ERROR] saved {runner.save(Path(log_dir) / f'oom_{runner.iteration}.pt')}", flush=True)
+      except Exception as save_error:  # noqa: BLE001 - best effort after an OOM
+        print(f"[ERROR] could not save a checkpoint: {save_error}", flush=True)
+    env.close()
+    sys.exit(3)
   path = runner.save()
   print(f"[INFO] done: iteration (sim steps) {runner.iteration}, update rounds {runner.update_rounds}, saved {path}")
   for k, v in sorted(getattr(runner, "last_logged", {}).items()):

@@ -55,6 +55,42 @@ Config: 40 LAFAN1 clips, 2048 envs, zero action + N(0, 0.1²), uniform resets; 3
 
 1500 updates in 2253 s (1.5 s/update, contaminated by the concurrent AMP run); peak torch memory 2.23 GiB (Warp env memory not included). The held-out error plateaus around 0.032-0.038 while the training loss keeps falling, consistent with only 300 collected steps. Raw curve: `results/s1_gpu/curve.json`.
 
+
+## Milestone 5: S2 (single clip)
+
+### S2-r1 (planned before running, 2026-12-04)
+
+- **Clip:** `walk1_subject1` (261.3 s, mean speed 0.50 m/s, max 1.56 m/s, pelvis never below 0.63 m: plain walking, no crouching).
+- **Config (proposed A4000 config):** 2048 envs; replay buffer 1000 steps/env; world model 3x2048, 10 x 2048 windows per update, k = 8; `replay_ratio = 16` → 0.2 update rounds per iteration; 1024 imagined rollouts per policy update, H = 32, γ = 0.99, λ = 0.95; Adam 2e-4 with cosine decay (indexed by iterations = simulator steps); TF32; `torch.compile` on FK and dynamics; return-based resets; strict gap every 2000 iterations; checkpoint every 2500; wall-clock budget 5 h. Run dir `results/s2_r1/`.
+- **Expectations:** about 0.7-0.8 s per iteration on the shared GPU, so roughly 20-25k iterations (4-5k update rounds) in 5 h. Simulator reward per step and normalized return should rise and the fall rate drop; the world-model loss on the policy's own data should stay low (order 0.01-0.05); imagined and simulator reward per step should move together.
+- **Pass criterion:** in deterministic evaluation (friction 1.0, no randomization, no observation noise) the episode from the clip's first frame tracks to the end of the clip without termination. Also reported: its normalized return, the fraction of 16 evenly spaced starts that reach the end, and mean tracking errors.
+- **Red flags:** NaN/inf in an update (the runner stops and saves a checkpoint); imagined return rising while the simulator return falls (model exploitation); world-model error blowing up.
+
+
+### S2-r1 result (2026-12-05): PASS
+
+Ran 5 h (wall-clock budget), 21,699 iterations = 4,318 update rounds (~0.83 s/iteration on the shared GPU), no red flags, no NaN/inf. Our process used about 6.8 GiB (global free memory dropped from 11.3 to 4.5 GiB at launch).
+
+| Iteration | 1000 | 2000 | 4000 | 8000 | 12000 | 16000 | 21600 |
+|-----------|------|------|------|------|-------|-------|-------|
+| Training normalized return | 0.049 | 0.42 | 0.69 | 0.82 | 0.88 | 0.89 | 0.90 |
+| Sim reward / step (max 5.0) | 1.48 | 2.39 | 3.56 | 4.14 | 4.40 | 4.46 | 4.52 |
+| Imagined reward / step | 1.04 | 2.19 | 3.59 | 4.26 | 4.55 | 4.61 | 4.66 |
+| World-model Loss/state (policy data) | 0.118 | 0.066 | 0.019 | 0.0075 | 0.0057 | 0.0043 | 0.0036 |
+| Strict gap reward / step | - | -0.076 | 0.046 | 0.029 | 0.027 | 0.025 | 0.012 (it 20000) |
+| Strict gap final-state error (32 steps) | - | 4.77 | 0.54 | 0.16 | 0.12 | 0.093 | 0.076 (it 20000) |
+
+Deterministic evaluation (friction 1.0, no randomization, no observation noise), 16 evenly spaced starts:
+
+| Checkpoint | First-frame episode | Normalized return (first frame / mean of 16) | Starts reaching the end | Body pos err (m) | Body rot err (rad) | Joint pos err (rad, norm) | Root pos err (m, global) |
+|-----------|----------------------|-----|-----|-----|-----|-----|-----|
+| 10000 | 13065/13065 steps, reached end | 0.865 / 0.871 | 16/16 | 0.033 | 0.140 | 0.78 | 0.58 |
+| 15000 | reached end | 0.900 / 0.899 | 16/16 | 0.027 | 0.097 | 0.51 | 0.51 |
+| 20000 | reached end | 0.887 / 0.904 | 16/16 | 0.024 | 0.089 | 0.48 | 0.44 |
+| 21699 (final) | reached end | 0.886 / 0.903 | 16/16 | 0.025 | 0.086 | 0.45 | 0.56 |
+
+The global root position drifts by about half a meter over minutes of walking (the body terms are re-anchored to the robot heading, and the global root terms have weight 0.5); body-relative tracking is tight. Video of the first 30 s: `results/s2_r1/s2_r1_final.mp4`.
+
 ---
 
 # SuperMimic 训练日志
@@ -109,3 +145,37 @@ Config: 40 LAFAN1 clips, 2048 envs, zero action + N(0, 0.1²), uniform resets; 3
 | 留出数据 8 步误差 | 8.394 | 0.141 | 0.072 | 0.068 | 0.049 | 0.036 | 0.032 | 0.038 | 0.033 |
 
 1500 次更新用时 2253 秒（每次约 1.5 秒，受同时运行的 AMP 训练干扰）；torch 峰值显存 2.23 GiB（不含 Warp 的环境显存）。留出误差稳定在 0.032 到 0.038 左右，而训练损失还在下降，这与只采集了 300 步的数据量一致。原始曲线：`results/s1_gpu/curve.json`。
+
+## 节点 5：S2（单片段）
+
+### S2-r1（运行前计划，2026-12-04）
+
+- **片段：** `walk1_subject1`（261.3 秒，平均速度 0.50 m/s，最高 1.56 m/s，骨盆最低 0.63 m：普通行走，没有下蹲）。
+- **配置（建议的 A4000 配置）：** 2048 个环境；回放池每个环境 1000 步；世界模型 3x2048，每次更新 10 x 2048 个窗口，k = 8；`replay_ratio = 16` → 每次迭代 0.2 轮更新；每次策略更新 1024 条想象轨迹，H = 32，γ = 0.99，λ = 0.95；Adam 2e-4，余弦衰减（按迭代数即仿真步数计）；TF32；对正运动学和动力学启用 `torch.compile`；按回报重置；每 2000 次迭代做一次严格差距评估；每 2500 次迭代保存检查点；墙钟预算 5 小时。运行目录 `results/s2_r1/`。
+- **预期：** 在共用的 GPU 上每次迭代约 0.7 到 0.8 秒，5 小时大约 2 万到 2.5 万次迭代（4000 到 5000 轮更新）。仿真每步 reward 和归一化回报应上升，摔倒率应下降；世界模型在策略自身数据上的损失应保持较低（0.01 到 0.05 量级）；想象推演和仿真的每步 reward 应同步变化。
+- **通过标准：** 在确定性评估中（摩擦 1.0、无随机化、无观测噪声），从片段第一帧开始的 episode 能一直跟踪到片段末尾、不触发终止。同时报告：该 episode 的归一化回报、16 个均匀分布的起点中到达末尾的比例，以及平均跟踪误差。
+- **红旗信号：** 更新中出现 NaN/inf（runner 会停止并保存检查点）；想象回报上升而仿真回报下降（模型被钻空子）；世界模型误差发散。
+
+### S2-r1 结果（2026-12-05）：通过
+
+运行 5 小时（墙钟预算），21,699 次迭代 = 4,318 轮更新（在共用的 GPU 上每次迭代约 0.83 秒），没有红旗信号，没有 NaN/inf。本进程约占 6.8 GiB 显存（启动时全局空闲显存从 11.3 GiB 降到 4.5 GiB）。
+
+| 迭代次数 | 1000 | 2000 | 4000 | 8000 | 12000 | 16000 | 21600 |
+|----------|------|------|------|------|-------|-------|-------|
+| 训练归一化回报 | 0.049 | 0.42 | 0.69 | 0.82 | 0.88 | 0.89 | 0.90 |
+| 仿真每步 reward（最大 5.0） | 1.48 | 2.39 | 3.56 | 4.14 | 4.40 | 4.46 | 4.52 |
+| 想象推演每步 reward | 1.04 | 2.19 | 3.59 | 4.26 | 4.55 | 4.61 | 4.66 |
+| 世界模型 Loss/state（策略自身数据） | 0.118 | 0.066 | 0.019 | 0.0075 | 0.0057 | 0.0043 | 0.0036 |
+| 严格差距：每步 reward 差 | - | -0.076 | 0.046 | 0.029 | 0.027 | 0.025 | 0.012（第 20000 次） |
+| 严格差距：32 步最终状态误差 | - | 4.77 | 0.54 | 0.16 | 0.12 | 0.093 | 0.076（第 20000 次） |
+
+确定性评估（摩擦 1.0、无随机化、无观测噪声），16 个均匀分布的起点：
+
+| 检查点 | 从第一帧开始的 episode | 归一化回报（第一帧 / 16 个平均） | 到达末尾的起点数 | 连杆位置误差（m） | 连杆朝向误差（rad） | 关节位置误差（rad，范数） | 根节点位置误差（m，全局） |
+|--------|------------------------|-----|-----|-----|-----|-----|-----|
+| 10000 | 13065/13065 步，到达末尾 | 0.865 / 0.871 | 16/16 | 0.033 | 0.140 | 0.78 | 0.58 |
+| 15000 | 到达末尾 | 0.900 / 0.899 | 16/16 | 0.027 | 0.097 | 0.51 | 0.51 |
+| 20000 | 到达末尾 | 0.887 / 0.904 | 16/16 | 0.024 | 0.089 | 0.48 | 0.44 |
+| 21699（最终） | 到达末尾 | 0.886 / 0.903 | 16/16 | 0.025 | 0.086 | 0.45 | 0.56 |
+
+连续行走几分钟后，根节点的全局位置会漂移约半米（连杆相关的 reward 项会对齐到机器人朝向，而全局根节点项的权重只有 0.5）；相对于身体的跟踪很紧。前 30 秒的视频：`results/s2_r1/s2_r1_final.mp4`。

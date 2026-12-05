@@ -107,3 +107,43 @@ def test_strict_gap_marks_a_buffer_break(smoke):
     assert math.isfinite(stats[k])
   if stats["Gap/strict_alive_fraction"] > 0:
     assert stats["Gap/strict_final_state_error"] >= 0
+
+
+@pytest.mark.sim
+def test_normalized_return_bookkeeping(smoke):
+  smoke.reset()
+  smoke._log = {}
+  max_r = smoke.rep.max_step_reward()
+  start = smoke._ep_start.clone()
+  e = smoke.num_envs
+  for _ in range(3):
+    smoke._track_episodes(torch.full((e,), max_r), torch.zeros(e, dtype=torch.bool), torch.zeros(e, dtype=torch.bool))
+  # env 0 falls on the 4th step with full reward each step; env 1 is truncated.
+  smoke._track_episodes(torch.full((e,), max_r), torch.tensor([True, False]), torch.tensor([False, True]))
+  s, n = smoke._log["Sim/normalized_return"]
+  assert n == 2
+  possible0 = min(int(smoke.motion.clip_end(start[:1]) - start[0]), smoke.env.max_episode_length)
+  expected = 4 / possible0 + 1.0  # a fall is scored against the steps it could have tracked
+  assert s == pytest.approx(expected, rel=1e-5)
+
+
+@pytest.mark.sim
+def test_nonfinite_update_stops_with_checkpoint(smoke, monkeypatch):
+  from g1_supermimic.runner.runner import NonFiniteError
+  if not smoke._ready():
+    smoke.learn(10)
+  monkeypatch.setattr(smoke.wm_learner, "update", lambda buf: {"Loss/state": float("nan")})
+  with pytest.raises(NonFiniteError):
+    smoke.update_round()
+  assert list(smoke.log_dir.glob("nonfinite_*.pt"))
+
+
+@pytest.mark.sim
+def test_deterministic_evaluation_runs(smoke, synthetic_clips, tmp_path):
+  from g1_supermimic.scripts.evaluate import evaluate
+  path = smoke.save(tmp_path / "eval.pt")
+  res = evaluate(str(path), str(synthetic_clips[0]), starts=2, video=None, video_seconds=0, device="cpu")
+  assert 0 <= res["fraction_tracked_to_end"] <= 1
+  assert len(res["per_start"]) == 2 and res["per_start"][0]["start_frame"] == 0
+  assert all(r["steps"] <= r["possible"] for r in res["per_start"])
+  assert set(res["mean_tracking_errors"]) >= {"error_body_pos", "error_joint_pos"}

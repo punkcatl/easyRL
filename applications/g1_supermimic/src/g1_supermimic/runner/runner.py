@@ -80,6 +80,8 @@ class RunnerCfg:
   save_interval: int = 10_000
   gap_interval: int = 5_000  # 0 disables the strict gap evaluation
   compile: bool = False  # torch.compile the FK and the dynamics MLP (checkpoints stay compatible)
+  tf32: bool = False
+  max_wall_seconds: float = 0.0  # stop after this wall-clock time (0: no limit)
   seed: int = 0
 
 
@@ -105,6 +107,10 @@ def apply_compile(rep, dynamics) -> None:
   ``state_dict`` keys do not change)."""
   rep.fk.forward = torch.compile(rep.fk.forward)
   dynamics.mlp.forward = torch.compile(dynamics.mlp.forward)
+
+
+class NonFiniteError(RuntimeError):
+  """A world-model or policy update produced NaN/inf (a red flag: training stops)."""
 
 
 class SuperMimicRunner:
@@ -152,10 +158,18 @@ class SuperMimicRunner:
     self._credit = 0.0
     if cfg.compile:
       apply_compile(self.rep, self.dynamics)
+    if cfg.tf32:
+      torch.backends.cuda.matmul.allow_tf32 = True
+      torch.backends.cudnn.allow_tf32 = True
     self.writer = SummaryWriter(str(self.log_dir))
     self._obs = None
     self._ring = None
     self._log = {}
+    # Per-env episode bookkeeping for the normalized return (paper §4: undiscounted return
+    # divided by the largest value it can take over the episode).
+    self._ep_reward = torch.zeros(self.num_envs, device=self.device)
+    self._ep_len = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
+    self._ep_start = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
 
   # --- simulator-side observation ring ------------------------------------------------------------
 
@@ -188,6 +202,29 @@ class SuperMimicRunner:
     obs, _ = self.env.reset()
     self._obs = obs
     self._seed_ring(self._frames(obs))
+    self._ep_reward.zero_()
+    self._ep_len.zero_()
+    self._ep_start.copy_(self.cmd.time_steps)
+
+  def _track_episodes(self, reward: torch.Tensor, terminated: torch.Tensor, truncated: torch.Tensor) -> None:
+    """Accumulate rewards; on episode end log the normalized return and length."""
+    self._ep_reward += reward
+    self._ep_len += 1
+    done = terminated | truncated
+    if not done.any():
+      return
+    ids = torch.where(done)[0]
+    to_clip_end = self.motion.clip_end(self._ep_start[ids]) - self._ep_start[ids]
+    possible = torch.minimum(to_clip_end, torch.full_like(to_clip_end, self.env.max_episode_length))
+    possible = torch.where(truncated[ids], self._ep_len[ids], torch.maximum(possible, self._ep_len[ids]))
+    norm = self._ep_reward[ids] / (self.rep.max_step_reward() * possible.clamp(min=1))
+    for v in norm.tolist():
+      self._accumulate("Sim/normalized_return", v)
+    for v in self._ep_len[ids].tolist():
+      self._accumulate("Sim/episode_length", float(v))
+    self._ep_reward[ids] = 0.0
+    self._ep_len[ids] = 0
+    self._ep_start[ids] = self.cmd.time_steps[ids]
 
   def _sim_step(self, action: torch.Tensor):
     """Step the simulator, advance the observation ring; returns ``(reward, terminated, truncated, clip_end)``."""
@@ -218,6 +255,7 @@ class SuperMimicRunner:
                                    "motion_time": motion_time, "terminated": terminated, "truncated": truncated},
                                   batch_size=[self.num_envs]))
     self.sampler.record(motion_time, reward, terminated & ~truncated, clip_end, truncated & ~clip_end)
+    self._track_episodes(reward, terminated & ~truncated, truncated)
     self.dynamics.update_normalization(self.rep.represent(state), action)
     self.actor.update_normalization(goal, newest_frame)
     self._accumulate("Sim/reward_per_step", (reward.mean() / self.env.step_dt).item())
@@ -247,6 +285,11 @@ class SuperMimicRunner:
     window, padded = self.buffer.sample_causal(self.cfg.history_length, self.cfg.policy.batch_size)
     stats.update(self.policy_learner.update(window, padded))
     self.update_rounds += 1
+    bad = [k for k in ("Loss/state", "Grad/norm", "Policy/objective", "Policy/grad_norm", "Critic/loss")
+           if k in stats and not math.isfinite(stats[k])]
+    if bad:
+      path = self.save(self.log_dir / f"nonfinite_{self.iteration}.pt")
+      raise NonFiniteError(f"non-finite {bad} at iteration {self.iteration} (checkpoint {path})")
     return stats
 
   def learn(self, num_iterations: int | None = None) -> None:
@@ -254,8 +297,11 @@ class SuperMimicRunner:
     target = self.cfg.max_iterations if num_iterations is None else self.iteration + num_iterations
     if self._obs is None:
       self.reset()
-    t0 = time.time()
+    t0 = start = time.time()
     while self.iteration < target:
+      if self.cfg.max_wall_seconds and time.time() - start > self.cfg.max_wall_seconds:
+        print(f"[INFO] wall-clock budget reached at iteration {self.iteration}")
+        break
       self.collect_step()
       self.iteration += 1
       if self._ready():
@@ -349,8 +395,11 @@ class SuperMimicRunner:
     }, path)
     return path
 
-  def load(self, path: str | Path) -> None:
-    """Resume from a checkpoint. The replay buffer is not saved; it refills before updates resume."""
+  def load(self, path: str | Path, load_sampler: bool = True) -> None:
+    """Resume from a checkpoint. The replay buffer is not saved; it refills before updates resume.
+
+    ``load_sampler=False`` skips the reset-sampler state (e.g. evaluating on another motion set).
+    """
     ckpt = torch.load(path, map_location=self.device, weights_only=False)
     self.dynamics.load_state_dict(ckpt["dynamics"])
     self.actor.load_state_dict(ckpt["actor"])
@@ -358,5 +407,6 @@ class SuperMimicRunner:
     self.wm_learner.optimizer.load_state_dict(ckpt["wm_optimizer"])
     self.policy_learner.actor_optimizer.load_state_dict(ckpt["actor_optimizer"])
     self.policy_learner.critic_optimizer.load_state_dict(ckpt["critic_optimizer"])
-    self.sampler.load_state_dict(ckpt["sampler"])
+    if load_sampler:
+      self.sampler.load_state_dict(ckpt["sampler"])
     self.iteration, self.update_rounds, self._credit = ckpt["iteration"], ckpt["update_rounds"], ckpt["credit"]

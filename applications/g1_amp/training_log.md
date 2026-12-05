@@ -299,6 +299,33 @@ Script `python -m g1_amp.scripts.e4_compare` (g1_mjlab used read-only through it
 - **E3b, MimicKit variant (partial, no 10-step history): better robustness and return, weaker style and no gait transition.** Highest survival (97.7%) and return (0.938) at 2400, but the task reward oscillates with a short period during training, D accuracy rises to 0.98 at 2400 (its BCE discriminator separates policy from data), and the flight fraction is flat across speed bins (3–5%), so the walk-to-run trend of E2 is not reproduced. Its D accuracy is not strictly comparable with the LSGAN runs (different loss), but within the run it shows D winning.
 - **E3c, no replay buffer: no measurable effect at our scale; paper claim not reproduced.** All metrics match E2-r1 within run-to-run noise (return 0.909 vs. 0.889, D accuracy 0.05 vs. 0.03, same flight trend). Probable reason: each iteration provides ~131k policy transitions from 4096 parallel environments, so D already sees a broad sample of the current policy, whereas the paper's 4096-sample CPU batches made overfitting to the latest batch much easier.
 
+### E2 seeds: e2_s2, e2_s3 (logged 2026-12-06, before launch)
+
+Purpose: the paper's Table 1 reports mean ± std over 3 seeds; all our runs so far are single-seed. Two more E2 runs with **exactly the E2-r1 settings**, 2500 iterations each (matched to E3), run sequentially, each launched only when ≥ 3 GiB of GPU memory is free.
+
+| Run | Seed | Command difference vs. E2-r1 |
+|-----|------|------------------------------|
+| E2-r1 (existing) | 0 | — (seeded with `torch.manual_seed(0)` only; env `cfg.seed` was None) |
+| `e2_s2` | 2 | `--seed 2 --iterations 2500` |
+| `e2_s3` | 3 | `--seed 3 --iterations 2500` |
+
+Seeding: `train.py` calls `torch.manual_seed(seed)` and now also passes the seed to the mjlab env (`cfg.seed`), which seeds Python, NumPy, Warp and torch at env construction. All env randomness the task uses (RSI frame sampling, heading commands, policy noise) goes through torch, so the seed change is effective; MuJoCo-Warp itself is not fully deterministic. Verified by comparing the first-iteration logs with E2-r1.
+
+Evaluation: the 2400 checkpoint of all three seeds with the 256-episode protocol; report mean ± std of normalized task return, survival, D accuracy on the deterministic policy, and per-speed flight fraction.
+
+**E2 seeds result (2026-12-06).** Seeds verified effective (env log "Environment seed 2/3"; first-iteration metrics differ from E2-r1). Both runs completed 2500 iterations. Evaluation: 2400 checkpoint, 256 deterministic episodes; std is the sample standard deviation over the 3 seeds (n − 1).
+
+| Seed | Norm. task return | Survival | D acc on deterministic policy | Flight fraction (0.5–1.0 / 1.0–1.5 / 1.5–2.0 m/s) | Stride frequency (Hz) |
+|------|-------------------|----------|-------------------------------|------------------------------------------------|-----------------------|
+| 0 (`e2_r1`) | 0.889 | 93.4% | 0.032 | 3.1% / 6.9% / 8.6% | 1.15 / 1.11 / 1.38 |
+| 2 (`e2_s2`) | 0.897 | 93.8% | 0.050 | 4.6% / 6.4% / 10.5% | 1.10 / 1.06 / 1.39 |
+| 3 (`e2_s3`) | 0.913 | 94.9% | 0.239 | 3.7% / 6.0% / 6.1% | 1.22 / 1.13 / 1.21 |
+| **mean ± std** | **0.900 ± 0.012** | 94.0 ± 0.8% | 0.107 ± 0.115 | 3.8 ± 0.8 / 6.5 ± 0.4 / 8.4 ± 2.2 % | 1.15 ± 0.06 / 1.10 ± 0.03 / 1.33 ± 0.10 |
+
+- **Normalized task return 0.900 ± 0.012 vs. the paper's 0.90 ± 0.01** (Table 1, Humanoid Target Heading, Locomotion dataset, also 3 seeds). The match holds across seeds, not only for the best single run.
+- **Walk-to-run trend is consistent:** in all three seeds the flight fraction rises strictly from the lowest to the highest speed bin (3.8% → 6.5% → 8.4% on average). Stride frequency is highest in the top bin for seeds 0 and 2 but not for seed 3 (1.21 vs. 1.22 Hz in the lowest bin), so stride frequency is the weaker signal.
+- D accuracy on the deterministic policy is low for seeds 0 and 2 (0.03–0.05) and higher for seed 3 (0.24), hence the large spread: seed 3's motion is somewhat less data-like at this checkpoint.
+
 ---
 
 # G1 AMP 训练日志
@@ -601,3 +628,30 @@ Script `python -m g1_amp.scripts.e4_compare` (g1_mjlab used read-only through it
 - **E3a，不加梯度惩罚：论文关于动作质量的结论得到复现，但任务回报没有变差。** 判别器压过了策略：损失降到 0.015，在数据上的梯度范数增大约 20 倍（0.98 对 0.048），风格 reward 从约 0.24 塌缩到 0.03，判别器能识别出 58% 到 73% 的确定性策略转移（E2-r1 为 3% 到 14%）。动作更不平滑（第 2400 轮关节速度平滑度 0.70 对 0.52），手臂动作幅度更大、像在乱甩（0.94 对 0.68 rad），第 2400 轮时腾空比例随速度变化的规律也消失了。任务回报反而略*高*（0.922 对 0.889），因为风格 reward 接近零后，策略实际上只在优化任务。论文报告的是训练不稳定、动作变差；在我们这里，从任务角度看训练仍然稳定，但风格目标丢失了。
 - **E3b，MimicKit 变体（部分实现，没有 10 步历史）：稳定性和回报更好，但风格更弱，步态不再随速度切换。** 第 2400 轮的生存比例（97.7%）和回报（0.938）最高，但训练中任务 reward 有短周期的振荡，第 2400 轮判别器准确率升到 0.98（它的 BCE 判别器能把策略和数据分开），腾空比例在三个速度档之间基本持平（3% 到 5%），E2 中从走到跑的趋势没有复现。它的判别器准确率与 LSGAN 的运行不能严格比较（损失函数不同），但在本次运行内部说明判别器占了上风。
 - **E3c，不用回放池：在我们的规模下没有可测量的影响；论文结论没有复现。** 所有指标都和 E2-r1 在运行间噪声范围内一致（回报 0.909 对 0.889，判别器准确率 0.05 对 0.03，腾空比例趋势相同）。可能的原因：每轮有约 13.1 万条来自 4096 个并行环境的策略转移，判别器本来就能看到当前策略的大量样本；而论文在 CPU 上每轮只有 4096 个样本，更容易过拟合最新一批数据。
+
+### E2 多种子：e2_s2、e2_s3（2026-12-06 启动前登记）
+
+目的：论文表 1 报告的是 3 个种子的均值 ± 标准差，而我们目前的运行都只有 1 个种子。再用**与 E2-r1 完全相同的设置**跑两次 E2，各 2500 轮（与 E3 对齐），依次运行，每次只在 GPU 空闲显存不少于 3 GiB 时启动。
+
+| 运行 | 种子 | 与 E2-r1 的命令差别 |
+|------|------|-------------------|
+| E2-r1（已有） | 0 | —（只调用了 `torch.manual_seed(0)`；环境的 `cfg.seed` 为 None） |
+| `e2_s2` | 2 | `--seed 2 --iterations 2500` |
+| `e2_s3` | 3 | `--seed 3 --iterations 2500` |
+
+种子设置：`train.py` 调用 `torch.manual_seed(seed)`，现在还会把种子传给 mjlab 环境（`cfg.seed`），环境构建时会同时设置 Python、NumPy、Warp 和 torch 的随机数。任务用到的环境随机性（RSI 采样帧、heading 指令、策略噪声）都经过 torch，所以换种子是有效的；MuJoCo-Warp 本身不是完全确定性的。通过对比与 E2-r1 第一轮的日志来确认。
+
+评估：用 256 个 episode 的协议评估三个种子的第 2400 轮 checkpoint；报告归一化任务回报、生存比例、判别器在确定性策略上的准确率、各速度档腾空比例的均值 ± 标准差。
+
+**E2 多种子结果（2026-12-06）。** 确认种子生效（环境日志显示 "Environment seed 2/3"；第一轮的指标与 E2-r1 不同）。两次运行都完成了 2500 轮。评估：第 2400 轮 checkpoint，256 个确定性 episode；标准差为 3 个种子的样本标准差（n − 1）。
+
+| 种子 | 归一化任务回报 | 生存比例 | 判别器在确定性策略上的准确率 | 腾空比例（0.5–1.0 / 1.0–1.5 / 1.5–2.0 m/s） | 步频（Hz） |
+|------|---------------|----------|---------------------------|-------------------------------------------|-----------|
+| 0 (`e2_r1`) | 0.889 | 93.4% | 0.032 | 3.1% / 6.9% / 8.6% | 1.15 / 1.11 / 1.38 |
+| 2 (`e2_s2`) | 0.897 | 93.8% | 0.050 | 4.6% / 6.4% / 10.5% | 1.10 / 1.06 / 1.39 |
+| 3 (`e2_s3`) | 0.913 | 94.9% | 0.239 | 3.7% / 6.0% / 6.1% | 1.22 / 1.13 / 1.21 |
+| **均值 ± 标准差** | **0.900 ± 0.012** | 94.0 ± 0.8% | 0.107 ± 0.115 | 3.8 ± 0.8 / 6.5 ± 0.4 / 8.4 ± 2.2 % | 1.15 ± 0.06 / 1.10 ± 0.03 / 1.33 ± 0.10 |
+
+- **归一化任务回报 0.900 ± 0.012，论文为 0.90 ± 0.01**（表 1，Humanoid Target Heading，Locomotion 数据集，同样是 3 个种子）。这个结果在多个种子上都成立，而不只是最好的那一次运行。
+- **从走到跑的趋势是一致的：** 三个种子的腾空比例都从最低速档到最高速档严格上升（平均 3.8% → 6.5% → 8.4%）。步频在种子 0 和 2 中最高档最高，但种子 3 并非如此（1.21 Hz，低速档为 1.22 Hz），所以步频是较弱的信号。
+- 判别器在确定性策略上的准确率在种子 0 和 2 中较低（0.03 到 0.05），在种子 3 中较高（0.24），所以离散程度较大：在这个 checkpoint 上，种子 3 的动作不那么像数据。

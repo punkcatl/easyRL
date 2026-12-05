@@ -61,7 +61,8 @@ class TrainArgs:
 
 def build(args: TrainArgs):
   cfg = apply_experiment(args.agent, args.experiment, args.variant)
-  env, lib = make_env(args.experiment, args.variant, args.num_envs, args.device, action_param=args.action_param)
+  env, lib = make_env(args.experiment, args.variant, args.num_envs, args.device, action_param=args.action_param,
+                      seed=args.seed)
   agent = AMPAgent(env, lib.sample_transitions, cfg, device=args.device)
   return env, lib, agent
 

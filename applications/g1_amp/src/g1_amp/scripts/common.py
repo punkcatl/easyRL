@@ -47,6 +47,7 @@ def make_env(
   action_param: str = "mimickit",
   episode_length_s: float = 10.0,
   speed_range: tuple[float, float] = (0.5, 2.0),
+  seed: int | None = None,
 ):
   """Build the mjlab env and its motion library."""
   from mjlab.envs import ManagerBasedRlEnv
@@ -61,6 +62,8 @@ def make_env(
     episode_length_s=episode_length_s, speed_range=speed_range,
   )
   env_cfg.auto_reset = auto_reset
+  if seed is not None:
+    env_cfg.seed = seed  # mjlab seeds python, numpy, warp and torch at env construction
   env = ManagerBasedRlEnv(env_cfg, device=device, render_mode=render_mode)
   lib = get_motion_lib(env, files, flags)
   return env, lib

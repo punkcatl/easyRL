@@ -9,7 +9,7 @@ All evaluations are deterministic (policy mean action) episodes of 10 s that sta
 | Experiment | Question | Verdict |
 |------------|----------|---------|
 | E1 single-clip imitation | Can the discriminator alone teach the clip's style? | **Partially passed**: style learned, D not collapsed on the policy; 10 s survival oscillates 27–73% across checkpoints |
-| E2 Target Heading | Task + style: does performance match the paper, and does gait change with speed? | **Passed**: normalized task return 0.918 vs. the paper's 0.90; flight phase and stride frequency rise with target speed |
+| E2 Target Heading | Task + style: does performance match the paper, and does gait change with speed? | **Passed**: normalized task return **0.900 ± 0.012 over 3 seeds** vs. the paper's 0.90 ± 0.01; flight phase rises with target speed in every seed |
 | E3 ablations | Gradient penalty, MimicKit variant, replay buffer | No GP: style collapses (paper claim on motion quality reproduced); MimicKit variant: higher return, no gait transition; no replay buffer: no measurable effect at GPU scale |
 | E4 vs. hand-tuned g1_mjlab | What does AMP buy over a hand-shaped velocity reward? | Natural whole-body motion (arm swing) at the cost of tracking precision and some robustness |
 
@@ -47,6 +47,23 @@ Evaluation of E1-r3 (256 episodes per checkpoint):
 | Normalized task return | **0.918** (one seed) | **0.90 ± 0.01** (3 seeds × 32 episodes) |
 | Survival over 10 s | 94.7% | — |
 | Velocity-tracking error | 0.40 m/s | — |
+
+### Three seeds (2400 iterations)
+
+The paper's Table 1 reports mean ± std over 3 seeds. Two more runs with exactly the E2-r1 settings (seeds 2 and 3), compared at iteration 2400 with 256 deterministic episodes; std is the sample standard deviation (n − 1).
+
+| Seed | Norm. task return | Survival | D acc on deterministic policy | Flight fraction (0.5–1.0 / 1.0–1.5 / 1.5–2.0 m/s) | Stride frequency (Hz) |
+|------|-------------------|----------|-------------------------------|------------------------------------------------|-----------------------|
+| 0 (`e2_r1`) | 0.889 | 93.4% | 0.032 | 3.1% / 6.9% / 8.6% | 1.15 / 1.11 / 1.38 |
+| 2 (`e2_s2`) | 0.897 | 93.8% | 0.050 | 4.6% / 6.4% / 10.5% | 1.10 / 1.06 / 1.39 |
+| 3 (`e2_s3`) | 0.913 | 94.9% | 0.239 | 3.7% / 6.0% / 6.1% | 1.22 / 1.13 / 1.21 |
+| **mean ± std** | **0.900 ± 0.012** | 94.0 ± 0.8% | 0.107 ± 0.115 | 3.8 ± 0.8 / 6.5 ± 0.4 / 8.4 ± 2.2 % | 1.15 ± 0.06 / 1.10 ± 0.03 / 1.33 ± 0.10 |
+
+| | This reproduction (3 seeds) | Paper Table 1 (3 seeds) |
+|---|---|---|
+| Normalized task return | **0.900 ± 0.012** | **0.90 ± 0.01** |
+
+The walk-to-run trend holds in every seed: the flight fraction rises strictly from the lowest to the highest speed bin. Stride frequency is highest in the top bin for two of the three seeds. The longer E2-r1 run reached 0.918 at iteration 4000 (single seed).
 
 Per target-speed bin (debounced foot contact, 60 ms minimum phase):
 
@@ -120,7 +137,7 @@ The setups differ: g1_mjlab round 17 actuates 12 leg joints (waist and arms PD-h
 | 实验 | 要回答的问题 | 结论 |
 |------|--------------|------|
 | E1 单片段模仿 | 只靠判别器能否学会片段的风格？ | **部分通过**：学会了风格，判别器在策略上没有塌缩；10 秒生存比例在不同 checkpoint 之间在 27% 到 73% 之间振荡 |
-| E2 Target Heading | 任务 + 风格：性能能否达到论文水平，步态是否随速度变化？ | **通过**：归一化任务回报 0.918，论文为 0.90；腾空相和步频随目标速度上升 |
+| E2 Target Heading | 任务 + 风格：性能能否达到论文水平，步态是否随速度变化？ | **通过**：**3 个种子**的归一化任务回报为 **0.900 ± 0.012**，论文为 0.90 ± 0.01；每个种子的腾空比例都随目标速度上升 |
 | E3 消融 | 梯度惩罚、MimicKit 变体、回放池 | 去掉梯度惩罚：风格塌缩（论文关于动作质量的结论得到复现）；MimicKit 变体：回报更高，但步态不随速度切换；去掉回放池：在 GPU 规模下没有可测量的影响 |
 | E4 对比手调的 g1_mjlab | 与手工设计的速度 reward 相比，AMP 带来了什么？ | 自然的全身动作（手臂摆动），代价是跟踪精度和部分稳定性 |
 
@@ -158,6 +175,23 @@ E1-r3 的评估（每个 checkpoint 256 个 episode）：
 | 归一化任务回报 | **0.918**（1 个种子） | **0.90 ± 0.01**（3 个种子 × 32 个 episode） |
 | 10 秒生存比例 | 94.7% | — |
 | 速度跟踪误差 | 0.40 m/s | — |
+
+### 三个种子（第 2400 轮）
+
+论文表 1 报告的是 3 个种子的均值 ± 标准差。我们又用与 E2-r1 完全相同的设置跑了两次（种子 2 和 3），在第 2400 轮用 256 个确定性 episode 对比；标准差为样本标准差（n − 1）。
+
+| 种子 | 归一化任务回报 | 生存比例 | 判别器在确定性策略上的准确率 | 腾空比例（0.5–1.0 / 1.0–1.5 / 1.5–2.0 m/s） | 步频（Hz） |
+|------|---------------|----------|---------------------------|-------------------------------------------|-----------|
+| 0 (`e2_r1`) | 0.889 | 93.4% | 0.032 | 3.1% / 6.9% / 8.6% | 1.15 / 1.11 / 1.38 |
+| 2 (`e2_s2`) | 0.897 | 93.8% | 0.050 | 4.6% / 6.4% / 10.5% | 1.10 / 1.06 / 1.39 |
+| 3 (`e2_s3`) | 0.913 | 94.9% | 0.239 | 3.7% / 6.0% / 6.1% | 1.22 / 1.13 / 1.21 |
+| **均值 ± 标准差** | **0.900 ± 0.012** | 94.0 ± 0.8% | 0.107 ± 0.115 | 3.8 ± 0.8 / 6.5 ± 0.4 / 8.4 ± 2.2 % | 1.15 ± 0.06 / 1.10 ± 0.03 / 1.33 ± 0.10 |
+
+| | 本复现（3 个种子） | 论文表 1（3 个种子） |
+|---|---|---|
+| 归一化任务回报 | **0.900 ± 0.012** | **0.90 ± 0.01** |
+
+从走到跑的趋势在每个种子中都成立：腾空比例从最低速档到最高速档严格上升。步频在三个种子中有两个是最高档最高。更长的 E2-r1 运行在第 4000 轮达到了 0.918（单个种子）。
 
 按目标速度分档（脚部接触经过去抖，最短相位 60 毫秒）：
 

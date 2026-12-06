@@ -163,11 +163,16 @@ So in practice Eq. 1 reduces to the state term `Σ ‖ŝ_j − s_j‖²`. The le
 |------|-------|----------------------|----------------|
 | Actor observation | proprioception, last 10 frames (Table A.1) | `actor_obs="rep_state"`, `history_length=1` | **paper** (proprio, 10 frames); code setting as a switch |
 | State representation | not specified | `gencoord` (also `maxcoord`) | `gencoord` |
-| Update-to-data | 0.4 | `replay_ratio = 16` (definition to reconcile) | paper's 0.4; verify the definition against the code in Task 6 |
+| Update-to-data | 0.4 | `replay_ratio = 16` | same quantity: 4096 × 16 / (10 × 2048 × 8) = 0.4 update rounds per simulator step; `replay_ratio` is kept fixed when batch sizes are scaled down |
+| "Iteration" | 320k iterations, cosine LR over 250k | loop iteration = one simulator step | **one simulator step** (320k steps ≈ 128k update rounds); the LR schedule is indexed by simulator steps |
+| Actor optimizer | Adam β = (0.9, 0.95) | Muon on hidden matrices, Adam elsewhere | **paper**: Adam |
+| LR schedule | cosine to 0.03× over 250k | none | **paper** |
+| Critic minibatch shuffle | 4 shuffled minibatches per epoch | one permutation reused | **paper**: reshuffle each epoch |
+| Reset-sampler bins | 1 s bins | 0.2 s bins on the concatenated timeline | **paper**: 1 s bins on each clip's own timeline; `G_b` estimator details from official |
 | Policy learner | actor–critic (BPTT + critic) | `actor-critic` default, `bptt` option | actor–critic; critic-free as ablation |
 | Termination head | "learned or analytic" | analytic soft rule | analytic soft rule |
 | Python / mjlab | — | Python 3.13 + `mjlab_research` fork | Python 3.11 + mjlab 1.4.0 (our env) |
-| Scale | 4096 envs, 4096 rollouts, H100 | same | reduced to fit 16 GB (§3) |
+| Scale | 4096 envs, 4096 rollouts, H100 | same | **A4000 config**: 2048 envs, WM 10 × 2048 windows (as paper), 1024 imagined rollouts per update (memory ≈ 5.1 MB per rollout), `replay_ratio = 16` kept, so 0.2 update rounds per simulator step; TF32 and `torch.compile` on; wall-clock budgets instead of 320k iterations |
 | Goal window spacing | K = 10 future frames, spacing not stated | 10 frames, every 5 control steps (≈ 0.9 s look-ahead) | official |
 | Velocity terms in the reward | BeyondMimic reward, frame not stated | yaw-aligned (`mjlab_research` env and WM head both rotate reference velocities to the robot heading) | **official, yaw-aligned**, in both the env and the analytic head (mjlab 1.4.0's original BeyondMimic compares in the world frame; body positions are already re-anchored to the robot heading, so aligned velocities are consistent) |
 | World-model window | k = 8 predicted steps, summed (Eq. 1) | 8 rows, 7 predicted steps, averaged | **paper**: k + 1 rows, 8 predictions, summed |
@@ -375,11 +380,16 @@ applications/g1_supermimic/
 |------|------|----------------|-------------|
 | Actor 观测 | 本体感知，最近 10 帧（表 A.1） | `actor_obs="rep_state"`，`history_length=1` | **按论文**（本体感知，10 帧）；代码的设置作为可切换选项 |
 | 状态表示 | 未说明 | `gencoord`（也支持 `maxcoord`） | `gencoord` |
-| 更新与数据比 | 0.4 | `replay_ratio = 16`（定义待核对） | 按论文 0.4；在任务 6 中对照代码核实定义 |
+| 更新与数据比 | 0.4 | `replay_ratio = 16` | 是同一个量：4096 × 16 / (10 × 2048 × 8) = 每个仿真步 0.4 轮更新；缩小批量时保持 `replay_ratio` 不变 |
+| “迭代” | 32 万次迭代，学习率在 25 万次内余弦衰减 | 循环一次 = 一个仿真步 | **一个仿真步**（32 万步约等于 12.8 万轮更新）；学习率调度按仿真步计数 |
+| Actor 优化器 | Adam β = (0.9, 0.95) | 隐藏层矩阵用 Muon，其余用 Adam | **按论文**：Adam |
+| 学习率调度 | 余弦衰减到 0.03 倍，25 万次内 | 无 | **按论文** |
+| Critic minibatch 打乱 | 每轮 4 个打乱的 minibatch | 共用一个打乱顺序 | **按论文**：每轮重新打乱 |
+| 重置采样分箱 | 1 秒一箱 | 0.2 秒一箱，在拼接后的时间轴上 | **按论文**：在每个片段自己的时间轴上 1 秒一箱；`G_b` 的估计细节按官方 |
 | 策略学习器 | actor–critic（BPTT + critic） | 默认 `actor-critic`，可选 `bptt` | actor–critic；去掉 critic 作为消融 |
 | 终止头 | “学习或解析” | 解析软规则 | 解析软规则 |
 | Python / mjlab | — | Python 3.13 + `mjlab_research` 分支 | Python 3.11 + mjlab 1.4.0（我们现有的环境） |
-| 规模 | 4096 个环境、4096 条轨迹、H100 | 相同 | 缩小到能放进 16 GB（§3） |
+| 规模 | 4096 个环境、4096 条轨迹、H100 | 相同 | **A4000 配置**：2048 个环境，世界模型每次 10 × 2048 个窗口（与论文相同），每次策略更新 1024 条想象轨迹（每条约占 5.1 MB 显存），保持 `replay_ratio = 16`，即每个仿真步 0.2 轮更新；开启 TF32 和 `torch.compile`；按墙钟时间预算训练，不跑满 32 万次迭代 |
 | 目标帧间隔 | K = 10 帧未来参考，间隔未说明 | 10 帧，每隔 5 个控制步取一帧（约 0.9 秒前瞻） | 按官方 |
 | reward 中的速度项 | BeyondMimic 的 reward，未说明坐标系 | 按偏航对齐（`mjlab_research` 的环境和世界模型解析头都把参考速度转到机器人朝向下） | **按官方，偏航对齐**，环境和解析头同时采用（mjlab 1.4.0 原版 BeyondMimic 在世界系中比较；连杆位置本来就按机器人朝向重新锚定，速度对齐后两者一致） |
 | 世界模型窗口 | 预测 k = 8 步，按步求和（公式 1） | 8 行，预测 7 步，取平均 | **按论文**：k + 1 行，预测 8 步，求和 |

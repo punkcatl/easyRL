@@ -262,6 +262,7 @@ class PPOSimRunner(SimRunner):
       self.sampler.load_state_dict(ckpt["sampler"])
     self.iteration, self.sim_steps, self.lr = ckpt["iteration"], ckpt["sim_steps"], ckpt["lr"]
     self.wall_offset, self.wall_start = ckpt.get("wall_seconds", 0.0), time.time()
+    self._last_ckpt_wall = self.wall_offset
 
   def policy_snapshot(self) -> dict:
     return {"kind": "ppo", "actor": self.actor.mean_net.state_dict(),

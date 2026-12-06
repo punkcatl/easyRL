@@ -53,6 +53,8 @@ def main() -> None:
   p.add_argument("--tf32", action=argparse.BooleanOptionalAction, default=None, help="default: on for GPU runs")
   p.add_argument("--wm-batch", type=int, default=None, help="windows per world-model batch (paper 2048)")
   p.add_argument("--rollouts", type=int, default=None, help="imagined rollouts per policy update (paper 4096)")
+  p.add_argument("--horizon", type=int, default=None, help="imagination horizon H (paper 32)")
+  p.add_argument("--no-critic", action="store_true", help="critic-free H-step objective (ablation S5)")
   p.add_argument("--log-interval", type=int, default=None)
   p.add_argument("--save-interval", type=int, default=None)
   p.add_argument("--gap-interval", type=int, default=None)
@@ -77,8 +79,15 @@ def main() -> None:
   repl = {"compile": gpu if args.compile is None else args.compile, "tf32": gpu if args.tf32 is None else args.tf32}
   if args.wm_batch:
     repl["wm"] = dataclasses.replace(cfg.wm, batch_size=args.wm_batch)
+  policy_repl = {}
   if args.rollouts:
-    repl["policy"] = dataclasses.replace(cfg.policy, batch_size=args.rollouts)
+    policy_repl["batch_size"] = args.rollouts
+  if args.horizon:
+    policy_repl["horizon"] = args.horizon
+  if args.no_critic:
+    policy_repl["use_critic"] = False
+  if policy_repl:
+    repl["policy"] = dataclasses.replace(cfg.policy, **policy_repl)
   for name in ("log_interval", "save_interval", "gap_interval"):
     if getattr(args, name) is not None:
       repl[name] = getattr(args, name)

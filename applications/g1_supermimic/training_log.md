@@ -126,6 +126,36 @@ Deterministic evaluation, every clip once from its first frame (40 clips), hourl
 - S4 training signals: the adaptive KL schedule drove the learning rate from 1e-3 to its floor of 1e-5 within the first 2 h and it stayed there (KL ≈ 0.015-0.016 per update); action std 1.0 → 0.35.
 - Logging note: S4's `Sim/reward_per_step` includes the γ·V time-out bootstrap on truncation steps (slight overestimate); the offline evaluation is unaffected.
 
+
+**Open question (not run, outside the paper protocol):** PPO-Sim's adaptive learning rate sat at its 1e-5 floor from hour 2 on with SuperMimic's wide (2048) networks. A re-tuned baseline (higher LR floor, or BeyondMimic's original 512-256-128 networks) might score higher; left for the user.
+
+## Milestone 7: S5-lite horizon / critic ablation (paper §4.3, Figure 4b/c), planned before running (2026-12-05)
+
+- **Scale-down:** the paper sweeps H on all 40 LAFAN1 clips; 6+ runs on 40 clips are unaffordable here, so we use the **single clip `walk1_subject1`** (the S2 setting, which reached 0.82 training normalized return in about 2 h). Results show the pattern on one clip, not the paper's 40-clip numbers.
+- **Grid:** H ∈ {8, 16, 32} × {critic, no critic}, 6 runs, each 2 h of wall clock, otherwise identical to S2-r1 (2048 envs, buffer 1000/env, world model 10 x 2048 windows, 1024 rollouts, TF32, compile). Without the critic the objective is the H-step survival-weighted reward sum (no bootstrap); the critic is still created but unused.
+- **Scheduling:** two runs at a time when memory allows; before each launch, check `torch.cuda.mem_get_info` so that total GPU use (including AMP's seed runs) stays ≤ ~14 GiB, else wait. Pairs: (H32 critic, H8 critic), (H32 no-critic, H8 no-critic), (H16 critic, H16 no-critic). Contention differs between runs, so iterations to 0.82 are reported alongside wall-clock time.
+- **Scheduling change (22:56):** with AMP holding the GPU steady, free memory after H32-critic reached steady state was 4.49 GiB, and H8 needs about 3.8 GiB (env + buffer ≈ 2.8 GiB plus BPTT), which would exceed the 14 GiB cap. The fixed-pair driver was replaced by a queue (at most 2 runs, launch when `free ≥ need + 1.6 GiB`), order: H32-critic (already running), H8-critic, H16-critic, H16-no-critic, H8-no-critic, H32-no-critic. While AMP runs, the runs are effectively sequential.
+- **Per run:** final training normalized return; wall clock and iterations to reach 0.82 training normalized return (or "not reached"); deterministic evaluation from frame 0 (16 starts) at the end.
+- **Expected pattern (paper):** without the critic, H ≤ 16 fails; critic H = 16 ≈ no-critic H = 32; critic H = 32 fastest.
+- **After S5-lite:** resume S3 from `results/s3_r1/model_32924.pt` (replay buffer re-warmed from scratch, optimizer and normalizers restored) until about Monday 07:00, hourly snapshots, cumulative wall clock and update rounds counted from the start of S3; then evaluate all snapshots on all 40 clips.
+
+
+### S5-lite results (2026-12-06, single clip `walk1_subject1`, 2 h each, one seed)
+
+| Run | Iterations | Update rounds | Final training norm. return | Reached 0.82 (iteration / wall clock) | s per 100 it | Det. eval frame 0 (steps, norm. return) | 16 starts (mean norm., reached end) |
+|-----|-----------|---------------|-----------------------------|---------------------------------------|--------------|------------------------------------------|-------------------------------------|
+| H32 critic | 9,500 | 1,898 | 0.840 | 8,400 / 1.72 h | 75 | 13065/13065, 0.887 | 0.861, 16/16 |
+| H16 critic | 9,800 | 1,958 | 0.824 | 8,900 / 1.80 h | 73 | 13065/13065, 0.833 | 0.799, 15/16 |
+| H8 critic | 10,900 | 2,178 | 0.649 | not reached (max 0.668) | 66 | 13065/13065, 0.695 | 0.668, 16/16 |
+| H32 no critic | 12,300 | 2,458 | 0.859 | 7,200 / 1.25 h | 58 | 13065/13065, 0.891 | 0.897, 16/16 |
+| H16 no critic | 10,200 | 2,038 | 0.153 | not reached (max 0.156) | 71 | 465/13065, 0.032 | 0.022, 0/16 |
+| H8 no critic | 12,000 | 2,398 | 0.095 | not reached (max 0.097) | 60 | 80/13065, 0.005 | 0.010, 0/16 |
+
+- **Matches the paper:** without the critic, H ≤ 16 fails (0.15 and 0.10, falling within seconds in evaluation); with the critic, H = 16 trains (0.82 at 8.9k iterations) and is close to critic H = 32 (8.4k) and to no-critic H = 32 (7.2k). The critic makes short horizons work: critic H16 ≫ no-critic H16, critic H8 (0.65) ≫ no-critic H8 (0.10).
+- **Differs from the paper:** critic H = 32 was not the fastest here; no-critic H = 32 reached 0.82 first, also in iterations (7.2k vs 8.4k), not only in wall clock. With one seed and one clip this gap is within the variation we would expect; the paper also notes the critic's main benefit is beyond the imagination window (recovery after pushes), which this nominal-tracking test does not probe.
+- **Contention:** runs overlapped differently with each other and with AMP (58-75 s per 100 iterations); H32 no-critic ran mostly alone at the end. Iterations to 0.82 are the fairer comparison.
+- Strict gap reward per step stayed within -0.02 to 0.07 in all runs (no exploitation), including the failing no-critic runs (the model is accurate; the short myopic objective is the problem).
+
 ---
 
 # SuperMimic 训练日志
@@ -247,3 +277,31 @@ Deterministic evaluation, every clip once from its first frame (40 clips), hourl
 - S3 训练信号：世界模型在策略数据上的 Loss/state 为 0.082（0.5 小时）→ 0.042（1 小时）→ 0.028（3 小时）→ 0.017（10 小时）；严格差距的每步 reward 差为 0.02 到 0.10（满分 5.0），32 步后最终状态误差 2.79（0.5 小时）→ 0.96（1.8 小时）→ 0.43（9.2 小时）。
 - S4 训练信号：按 KL 自适应的调度在前 2 小时内把学习率从 1e-3 降到下限 1e-5，之后一直停在下限（每次更新的 KL 约为 0.015 到 0.016）；动作标准差从 1.0 降到 0.35。
 - 日志说明：S4 的 `Sim/reward_per_step` 在截断步包含了 γ·V 的时间截断自举项（略有高估）；离线评估不受影响。
+
+**待决问题（未运行，超出论文协议）：** 在 SuperMimic 那样宽（2048）的网络上，PPO-Sim 的自适应学习率从第 2 小时起一直停在下限 1e-5。重新调参的基线（提高学习率下限，或使用 BeyondMimic 原本的 512-256-128 网络）可能得分更高；留给用户决定。
+
+## 节点 7：S5-lite 时域与 critic 消融（论文 §4.3、图 4b/c），运行前计划（2026-12-05）
+
+- **规模缩减：** 论文在全部 40 段 LAFAN1 上扫描 H；在这里跑 6 个以上 40 段的运行负担不起，因此改用**单个片段 `walk1_subject1`**（即 S2 的设置，约 2 小时达到训练归一化回报 0.82）。结果展示的是单片段上的规律，而不是论文 40 段上的数值。
+- **网格：** H ∈ {8, 16, 32} × {带 critic, 不带 critic}，共 6 个运行，每个墙钟预算 2 小时，其余与 S2-r1 完全相同（2048 个环境，回放池每环境 1000 步，世界模型每次 10 x 2048 个窗口，1024 条轨迹，TF32，compile）。不带 critic 时目标是 H 步按生存权重加权的 reward 之和（不做自举）；critic 仍会创建，但不使用。
+- **调度：** 显存允许时两个一组同时运行；每次启动前检查 `torch.cuda.mem_get_info`，保证 GPU 总占用（含 AMP 的多种子运行）不超过约 14 GiB，否则等待。分组：(H32 带 critic, H8 带 critic)、(H32 不带 critic, H8 不带 critic)、(H16 带 critic, H16 不带 critic)。不同运行面对的 GPU 竞争不同，所以除墙钟时间外也报告达到 0.82 所需的迭代次数。
+- **调度调整（22:56）：** 由于 AMP 持续稳定地占用 GPU，H32 带 critic 的运行进入稳定状态后空闲显存为 4.49 GiB，而 H8 约需 3.8 GiB（环境加回放池约 2.8 GiB，再加 BPTT），会超过 14 GiB 的上限。因此把固定配对的驱动脚本换成队列调度（最多同时 2 个运行，`空闲 ≥ 所需 + 1.6 GiB` 时启动），顺序为：H32 带 critic（已在运行）、H8 带 critic、H16 带 critic、H16 不带 critic、H8 不带 critic、H32 不带 critic。AMP 运行期间，这些运行实际上基本是依次进行的。
+- **每个运行报告：** 最终训练归一化回报；达到训练归一化回报 0.82 所需的墙钟时间和迭代次数（或“未达到”）；结束时从第一帧开始的确定性评估（16 个起点）。
+- **预期规律（论文）：** 不带 critic 时 H ≤ 16 失败；带 critic 的 H = 16 约等于不带 critic 的 H = 32；带 critic 的 H = 32 最快。
+- **S5-lite 之后：** 从 `results/s3_r1/model_32924.pt` 续训 S3（回放池从头重新预热，优化器和归一化器恢复），直到周一 07:00 左右，每小时保存快照，墙钟时间和更新轮数从 S3 开始时累计；之后在 40 段片段上评估所有快照。
+
+### S5-lite 结果（2026-12-06，单片段 `walk1_subject1`，每个 2 小时，单个种子）
+
+| 运行 | 迭代次数 | 更新轮数 | 最终训练归一化回报 | 达到 0.82（迭代次数 / 墙钟时间） | 每 100 次迭代秒数 | 确定性评估第一帧（步数，归一化回报） | 16 个起点（平均归一化回报，到达末尾数） |
+|------|---------|---------|-------------------|----------------------------------|------------------|--------------------------------------|----------------------------------------|
+| H32 带 critic | 9,500 | 1,898 | 0.840 | 8,400 / 1.72 小时 | 75 | 13065/13065，0.887 | 0.861，16/16 |
+| H16 带 critic | 9,800 | 1,958 | 0.824 | 8,900 / 1.80 小时 | 73 | 13065/13065，0.833 | 0.799，15/16 |
+| H8 带 critic | 10,900 | 2,178 | 0.649 | 未达到（最高 0.668） | 66 | 13065/13065，0.695 | 0.668，16/16 |
+| H32 不带 critic | 12,300 | 2,458 | 0.859 | 7,200 / 1.25 小时 | 58 | 13065/13065，0.891 | 0.897，16/16 |
+| H16 不带 critic | 10,200 | 2,038 | 0.153 | 未达到（最高 0.156） | 71 | 465/13065，0.032 | 0.022，0/16 |
+| H8 不带 critic | 12,000 | 2,398 | 0.095 | 未达到（最高 0.097） | 60 | 80/13065，0.005 | 0.010，0/16 |
+
+- **与论文一致：** 不带 critic 时 H ≤ 16 失败（0.15 和 0.10，评估中几秒内就摔倒）；带 critic 时 H = 16 能训练成功（8.9k 次迭代达到 0.82），与带 critic 的 H = 32（8.4k）和不带 critic 的 H = 32（7.2k）接近。critic 让短时域能够奏效：带 critic 的 H16 远好于不带 critic 的 H16，带 critic 的 H8（0.65）远好于不带 critic 的 H8（0.10）。
+- **与论文不同：** 这里带 critic 的 H = 32 并不是最快的；不带 critic 的 H = 32 最先达到 0.82，而且按迭代次数也更快（7.2k 对 8.4k），不只是墙钟时间。只有一个种子、一个片段，这个差距在预期的波动范围内；论文也指出 critic 的主要作用在想象窗口之外（受推后的恢复），而这次的名义跟踪测试没有考察这一点。
+- **GPU 竞争：** 各运行之间以及与 AMP 的重叠情况不同（每 100 次迭代 58 到 75 秒）；不带 critic 的 H32 在最后基本独占 GPU。按迭代次数比较更公平。
+- 所有运行的严格差距每步 reward 差都在 -0.02 到 0.07 之间（没有模型被钻空子），包括失败的不带 critic 的运行（模型本身是准确的，问题出在短视的短时域目标）。

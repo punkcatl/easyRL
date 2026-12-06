@@ -308,6 +308,7 @@ class SuperMimicRunner(SimRunner):
     self.iteration, self.update_rounds, self._credit = ckpt["iteration"], ckpt["update_rounds"], ckpt["credit"]
     self.wall_offset = ckpt.get("wall_seconds", 0.0)
     self.wall_start = time.time()
+    self._last_ckpt_wall = self.wall_offset  # next wall-clock checkpoint one interval after the resume
 
   def policy_snapshot(self) -> dict:
     return {"kind": "supermimic", "actor": self.actor.state_dict(),

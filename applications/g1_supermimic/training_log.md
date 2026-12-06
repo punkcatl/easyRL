@@ -156,6 +156,24 @@ Deterministic evaluation, every clip once from its first frame (40 clips), hourl
 - **Contention:** runs overlapped differently with each other and with AMP (58-75 s per 100 iterations); H32 no-critic ran mostly alone at the end. Iterations to 0.82 are the fairer comparison.
 - Strict gap reward per step stayed within -0.02 to 0.07 in all runs (no exploitation), including the failing no-critic runs (the model is accurate; the short myopic objective is the problem).
 
+
+### S3 resume result (2026-12-07): SuperMimic reaches 0.82 on all 40 clips
+
+Resumed from `model_32924.pt` at 10.0 h and ran to 32.9 h of cumulative training wall clock (the S5-lite interlude is not counted; after AMP finished the GPU was mostly ours, so iterations ran faster than in the first 10 h). Final: 188,863 iterations, 37,769 update rounds. No NaN/inf, no world-model blow-up.
+
+Deterministic evaluation on all 40 clips from frame 0 (hourly snapshots; first 10 h as reported above):
+
+| Cumulative wall clock (h) | 10 | 12 | 14 | **15** | 16 | 18 | 20 | 24 | 28 | 32.9 (final) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Iterations | 32.9k | 46.4k | 59.9k | 66.5k | 73.9k | 87.5k | 100.5k | 127.2k | 154.6k | 188.9k |
+| Update rounds (≈) | 6.6k | 9.3k | 12.0k | 13.3k | 14.8k | 17.5k | 20.1k | 25.4k | 30.9k | 37.8k |
+| Normalized return | 0.734 | 0.775 | 0.798 | **0.823** | 0.826 | 0.843 | 0.846 | 0.858 | 0.860 | **0.882** |
+| Clips reaching the end | 36/40 | 37/40 | 38/40 | **40/40** | 40/40 | 40/40 | 40/40 | 40/40 | 40/40 | 40/40 |
+
+- **0.82 first reached at 15.0 h cumulative wall clock, iteration 66,528, about 13.3k update rounds** (paper: 1.2 h on an H100). From 18 h on, every snapshot is at or above 0.84 and tracks all 40 clips except one dip (39/40 at 21 h).
+- **Final (32.9 h): 0.882, no failed clips (40/40 reach the end).** Lowest clips at 0.84: `fight1_subject2`, `sprint1_subject4`, `run2_subject4`, `dance1_subject2`, `fallAndGetUp2_subject3`. Mean body position error 0.032 m.
+- Training signals at the end: world-model Loss/state on the policy's data 0.0066 (paper's 8-step error band 0.007-0.011, measured on 129k motions); training normalized return 0.857 (first ≥ 0.82 at 18.2 h); strict gap reward per step 0.01-0.03 (max 5.0), final-state error after 32 steps 0.10-0.14.
+
 ---
 
 # SuperMimic 训练日志
@@ -305,3 +323,20 @@ Deterministic evaluation, every clip once from its first frame (40 clips), hourl
 - **与论文不同：** 这里带 critic 的 H = 32 并不是最快的；不带 critic 的 H = 32 最先达到 0.82，而且按迭代次数也更快（7.2k 对 8.4k），不只是墙钟时间。只有一个种子、一个片段，这个差距在预期的波动范围内；论文也指出 critic 的主要作用在想象窗口之外（受推后的恢复），而这次的名义跟踪测试没有考察这一点。
 - **GPU 竞争：** 各运行之间以及与 AMP 的重叠情况不同（每 100 次迭代 58 到 75 秒）；不带 critic 的 H32 在最后基本独占 GPU。按迭代次数比较更公平。
 - 所有运行的严格差距每步 reward 差都在 -0.02 到 0.07 之间（没有模型被钻空子），包括失败的不带 critic 的运行（模型本身是准确的，问题出在短视的短时域目标）。
+
+### S3 续训结果（2026-12-07）：SuperMimic 在全部 40 段上达到 0.82
+
+从 10.0 小时时的 `model_32924.pt` 续训，一直跑到累计训练墙钟 32.9 小时（S5-lite 期间不计入；AMP 结束后 GPU 基本由我们独占，所以续训阶段的迭代速度比前 10 小时快）。最终：188,863 次迭代，37,769 轮更新。没有 NaN/inf，世界模型没有发散。
+
+在全部 40 段片段上从第一帧开始的确定性评估（每小时快照；前 10 小时的结果见上文）：
+
+| 累计墙钟时间（小时） | 10 | 12 | 14 | **15** | 16 | 18 | 20 | 24 | 28 | 32.9（最终） |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 迭代次数 | 32.9k | 46.4k | 59.9k | 66.5k | 73.9k | 87.5k | 100.5k | 127.2k | 154.6k | 188.9k |
+| 更新轮数（约） | 6.6k | 9.3k | 12.0k | 13.3k | 14.8k | 17.5k | 20.1k | 25.4k | 30.9k | 37.8k |
+| 归一化回报 | 0.734 | 0.775 | 0.798 | **0.823** | 0.826 | 0.843 | 0.846 | 0.858 | 0.860 | **0.882** |
+| 到达末尾的片段数 | 36/40 | 37/40 | 38/40 | **40/40** | 40/40 | 40/40 | 40/40 | 40/40 | 40/40 | 40/40 |
+
+- **在累计墙钟 15.0 小时、第 66,528 次迭代、约 1.33 万轮更新时首次达到 0.82**（论文：H100 上 1.2 小时）。从 18 小时起，每个快照都在 0.84 及以上，除 21 小时时有一次回落（39/40）外，40 段全部跟踪到末尾。
+- **最终（32.9 小时）：0.882，没有失败的片段（40/40 到达末尾）。** 得分最低的片段为 0.84：`fight1_subject2`、`sprint1_subject4`、`run2_subject4`、`dance1_subject2`、`fallAndGetUp2_subject3`。平均连杆位置误差 0.032 m。
+- 结束时的训练信号：世界模型在策略数据上的 Loss/state 为 0.0066（论文的 8 步误差区间为 0.007 到 0.011，在 12.9 万段动作上测得）；训练归一化回报 0.857（在 18.2 小时首次 ≥ 0.82）；严格差距每步 reward 差 0.01 到 0.03（满分 5.0），32 步后最终状态误差 0.10 到 0.14。

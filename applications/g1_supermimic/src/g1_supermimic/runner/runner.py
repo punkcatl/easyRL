@@ -61,6 +61,7 @@ from g1_supermimic.wm.wm_learner import WorldModelLearner, WorldModelLearnerCfg
 class RunnerCfg:
   buffer_size: int = 1000  # steps per env (Table A.5)
   history_length: int = 10
+  actor_obs: str = "proprio"  # paper; "rep_state" = official default (use with history_length = 1)
   action_noise_std: float = 0.1
   replay_ratio: float = 16.0
   max_iterations: int = 320_000
@@ -110,7 +111,7 @@ class SuperMimicRunner(SimRunner):
   def __init__(self, env, cfg: RunnerCfg, log_dir: str | Path) -> None:
     self.cfg = cfg
     super().__init__(env, log_dir, cfg.seed, cfg.history_length, cfg.sampler, cfg.save_every_seconds,
-                     cfg.keep_checkpoints)
+                     cfg.keep_checkpoints, actor_obs=cfg.actor_obs)
 
     self.dynamics = Dynamics.from_env(env, self.rep, self.ctx.output_dim, cfg.dynamics_hidden)
     self.wm_learner = WorldModelLearner(self.dynamics, self.rep, cfg.wm)
@@ -118,7 +119,7 @@ class SuperMimicRunner(SimRunner):
                                      cfg.latent_dim, cfg.actor_hidden).to(self.device)
     self.critic = Critic(self.critic_input_dim, cfg.critic_hidden).to(self.device)
     self.imagination = Imagination(self.dynamics, self.rep, self.ctx, self.motion, cfg.history_length,
-                                   self.cmd.motion_anchor_body_index)
+                                   self.cmd.motion_anchor_body_index, actor_obs=cfg.actor_obs)
     self.policy_learner = PolicyLearner(self.actor, self.critic, self.imagination, cfg.policy,
                                         self.rep.max_step_reward())
 
@@ -313,4 +314,4 @@ class SuperMimicRunner(SimRunner):
   def policy_snapshot(self) -> dict:
     return {"kind": "supermimic", "actor": self.actor.state_dict(),
             "actor_cfg": {"latent_dim": self.cfg.latent_dim, "hidden": list(self.cfg.actor_hidden),
-                          "history_length": self.cfg.history_length}}
+                          "history_length": self.cfg.history_length, "actor_obs": self.cfg.actor_obs}}

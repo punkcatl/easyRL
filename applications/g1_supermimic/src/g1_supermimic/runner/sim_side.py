@@ -36,7 +36,8 @@ class SimRunner:
   """Base for runners that act in the mjlab tracking env."""
 
   def __init__(self, env, log_dir: str | Path, seed: int, history_length: int,
-               sampler_cfg: ReturnSamplerCfg | None, save_every_seconds: float = 0.0, keep: int = 3) -> None:
+               sampler_cfg: ReturnSamplerCfg | None, save_every_seconds: float = 0.0, keep: int = 3,
+               actor_obs: str = "proprio") -> None:
     self.env = env
     self.device = env.device
     self.log_dir = Path(log_dir)
@@ -49,7 +50,10 @@ class SimRunner:
     self.ctx = SimContext.from_env(env)
     self.num_actions = env.action_manager.total_action_dim
     self.num_envs = env.num_envs
-    self.frame_dim = 3 * self.rep.num_joints + 6
+    # Actor observation: "proprio" (paper Table A.1, noisy, 10 frames) or "rep_state"
+    # (official default: the noise-free WM state ŝ, usually with history 1).
+    self.actor_obs = actor_obs
+    self.frame_dim = self.rep.rep_state_dim if actor_obs == "rep_state" else 3 * self.rep.num_joints + 6
     self.actor_goal_dim = NUM_GOAL_FRAMES * (2 * self.rep.num_joints + 6)
     self.wm_goal_dim = NUM_GOAL_FRAMES * (2 * self.rep.num_joints + 9)
     self.critic_input_dim = self.rep.rep_state_dim + self.wm_goal_dim + self.ctx.output_dim
@@ -80,6 +84,8 @@ class SimRunner:
   # --- simulator-side observation ring ------------------------------------------------------------
 
   def _frames(self, obs) -> torch.Tensor:
+    if self.actor_obs == "rep_state":
+      return self.rep.represent(obs["full_state"])
     xi = self.ctx.read(self.env)
     prev = self.env.action_manager.action
     return self.rep.proprio_obs(self.rep.represent(obs["full_state"]), self.ctx.denormalize(xi, "encoder_bias"), prev)
@@ -90,14 +96,14 @@ class SimRunner:
     window = frames.unsqueeze(1).expand(-1, h, -1)
     padded = torch.ones(frames.shape[0], h, dtype=torch.bool, device=self.device)
     padded[:, -1] = False
-    seeded = noisy_history(self.rep, window, padded)
+    seeded = noisy_history(self.rep, window, padded, noise=self.actor_obs == "proprio")
     if env_ids is None:
       self._ring = seeded
     else:
       self._ring[env_ids] = seeded[env_ids]
 
   def _advance_ring(self, frames: torch.Tensor, done: torch.Tensor) -> None:
-    noisy = self.rep.add_sensor_noise(frames)
+    noisy = self.rep.add_sensor_noise(frames) if self.actor_obs == "proprio" else frames
     self._ring = torch.cat([self._ring[:, 1:], noisy.unsqueeze(1)], dim=1)
     if done.any():
       self._seed_ring(frames, torch.where(done)[0])

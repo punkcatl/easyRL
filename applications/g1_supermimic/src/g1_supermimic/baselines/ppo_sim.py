@@ -41,6 +41,8 @@ class PPOSimCfg:
   learning_rate: float = 1e-3
   schedule: str = "adaptive"
   desired_kl: float = 0.01
+  lr_min: float = 1e-5  # adaptive-schedule floor (rsl-rl: 1e-5); S4-r2 raises it (non-paper)
+  lr_max: float = 1e-2
   gamma: float = 0.99
   lam: float = 0.95
   entropy_coef: float = 0.005
@@ -142,6 +144,9 @@ class PPOSimRunner(SimRunner):
       if self.sampler is not None:
         self.sampler.record(motion_time, reward, terminated & ~truncated, clip_end, truncated & ~clip_end)
       self._track_episodes(reward, terminated & ~truncated, truncated)
+      # Log the raw simulator reward, before the bootstrap term below is folded in.
+      self._accumulate("Sim/reward_per_step", (reward.mean() / self.env.step_dt).item())
+      self._accumulate("Sim/fall_rate", (terminated & ~truncated).float().mean().item())
       # rsl-rl: bootstrap time-outs (here: time limit and clip end) with γ V(s).
       reward = reward + cfg.gamma * value * truncated.float()
       for k, v in (("goal", goal), ("history", hist), ("critic", crit), ("action", action),
@@ -151,8 +156,6 @@ class PPOSimRunner(SimRunner):
       self.actor.mean_net.update_normalization(goal, hist[:, -1])
       self.critic.update_normalization(crit)
       self.sim_steps += 1
-      self._accumulate("Sim/reward_per_step", (reward.mean() / self.env.step_dt).item())
-      self._accumulate("Sim/fall_rate", (terminated & ~truncated).float().mean().item())
     batch = {k: torch.stack(v) for k, v in store.items()}
     last_value = self.critic(self.critic_inputs())
     batch["return"], batch["advantage"] = gae(batch["reward"], batch["value"], batch["done"], last_value,
@@ -184,9 +187,9 @@ class PPOSimRunner(SimRunner):
           kl = (torch.log(sigma / old_sigma) + (old_sigma ** 2 + (old_mu - mu) ** 2) / (2 * sigma ** 2) - 0.5).sum(-1).mean()
           if cfg.schedule == "adaptive":
             if kl > 2 * cfg.desired_kl:
-              self.lr = max(1e-5, self.lr / 1.5)
+              self.lr = max(cfg.lr_min, self.lr / 1.5)
             elif 0 < kl < cfg.desired_kl / 2:
-              self.lr = min(1e-2, self.lr * 1.5)
+              self.lr = min(cfg.lr_max, self.lr * 1.5)
             for g in self.optimizer.param_groups:
               g["lr"] = self.lr
         ratio = torch.exp(logp - flat["logp"][idx])
@@ -206,7 +209,7 @@ class PPOSimRunner(SimRunner):
         self.optimizer.step()
         for k, v in (("PPO/surrogate", surrogate), ("PPO/value_loss", value_loss), ("PPO/entropy", entropy),
                      ("PPO/kl", kl), ("PPO/grad_norm", grad_norm)):
-          stats[k] += float(v)
+          stats[k] += float(v.detach()) if torch.is_tensor(v) else float(v)
         count += 1
     stats = {k: v / count for k, v in stats.items()}
     stats["PPO/learning_rate"] = self.lr

@@ -59,6 +59,10 @@ def main() -> None:
   p.add_argument("--save-interval", type=int, default=None)
   p.add_argument("--gap-interval", type=int, default=None)
   p.add_argument("--hours", type=float, default=None, help="wall-clock budget")
+  p.add_argument("--seed", type=int, default=None)
+  p.add_argument("--actor-obs", choices=["proprio", "rep_state"], default=None,
+                 help="actor observation: proprio + 10-frame history (paper, default) or rep_state + history 1 "
+                      "(official code default)")
   p.add_argument("--save-every-hours", type=float, default=None,
                  help="wall-clock checkpoints (latest 3 + best + policy snapshots) instead of --save-interval")
   args = p.parse_args()
@@ -93,13 +97,20 @@ def main() -> None:
       repl[name] = getattr(args, name)
   if args.hours:
     repl["max_wall_seconds"] = args.hours * 3600.0
+  if args.seed is not None:
+    repl["seed"] = args.seed
   if args.save_every_hours:
     repl["save_every_seconds"] = args.save_every_hours * 3600.0
+  if args.actor_obs == "rep_state":
+    repl.update(actor_obs="rep_state", history_length=1)  # official code default
   cfg = dataclasses.replace(cfg, **repl)
 
   log_dir = args.log_dir or APP_DIR / "results" / time.strftime("%Y-%m-%d_%H-%M-%S")
   device = "cpu" if args.smoke else ("cuda:0" if torch.cuda.is_available() else "cpu")
-  env = ManagerBasedRlEnv(supermimic_tracking_env_cfg(motion, num_envs=num_envs), device=device)
+  env_cfg = supermimic_tracking_env_cfg(motion, num_envs=num_envs)
+  if args.seed is not None:
+    env_cfg.seed = args.seed  # domain-randomization draws and resets differ per seed too
+  env = ManagerBasedRlEnv(env_cfg, device=device)
   runner = SuperMimicRunner(env, cfg, log_dir)
   if args.resume:
     runner.load(args.resume)

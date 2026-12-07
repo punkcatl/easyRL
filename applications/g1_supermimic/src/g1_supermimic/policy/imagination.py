@@ -40,8 +40,22 @@ def proprio_frames(rep: GenCoordRepresentation, ctx: SimContext, full_states: to
   return rep.proprio_obs(rep.represent(full_states), ctx.denormalize(xi, "encoder_bias"), prev_actions)
 
 
-def noisy_history(rep: GenCoordRepresentation, frames: torch.Tensor, padded: torch.Tensor) -> torch.Tensor:
-  """Noise a ``(B, H, D)`` frame window; padded slots share the first real frame's single noise draw."""
+def history_frames(rep: GenCoordRepresentation, ctx: SimContext, full_states: torch.Tensor, xi: torch.Tensor,
+                   prev_actions: torch.Tensor, actor_obs: str = "proprio") -> torch.Tensor:
+  """Noise-free actor frames: proprioception (paper, Table A.1) or the WM state ``ŝ`` (official ``rep_state``)."""
+  if actor_obs == "rep_state":
+    return rep.represent(full_states)
+  return proprio_frames(rep, ctx, full_states, xi, prev_actions)
+
+
+def noisy_history(rep: GenCoordRepresentation, frames: torch.Tensor, padded: torch.Tensor,
+                  noise: bool = True) -> torch.Tensor:
+  """Noise a ``(B, H, D)`` frame window; padded slots share the first real frame's single noise draw.
+
+  ``noise=False`` (``rep_state`` actor observation, as in the official code) returns the frames unchanged.
+  """
+  if not noise:
+    return frames
   noisy = rep.add_sensor_noise(frames)
   first_real = (~padded).int().argmax(dim=1)
   shared = noisy[torch.arange(len(noisy), device=noisy.device), first_real]
@@ -61,7 +75,10 @@ class Imagination:
   """
 
   def __init__(self, dynamics: nn.Module, rep: GenCoordRepresentation, sim_context: SimContext, motion,
-               history_length: int = 10, anchor_index: int = 0) -> None:
+               history_length: int = 10, anchor_index: int = 0, actor_obs: str = "proprio") -> None:
+    if actor_obs not in ("proprio", "rep_state"):
+      raise ValueError(f"actor_obs must be 'proprio' or 'rep_state', got {actor_obs!r}")
+    self.actor_obs = actor_obs
     self.dynamics = dynamics
     self.rep = rep
     self.ctx = sim_context
@@ -85,8 +102,9 @@ class Imagination:
     self.bias = self.ctx.denormalize(self.xi, "encoder_bias")
     self.last_action = cur["prev_action"]
     self.motion_times = cur["motion_time"].long()
-    frames = proprio_frames(self.rep, self.ctx, window["state"], window["sim_ctx"], window["prev_action"])
-    self.history = noisy_history(self.rep, frames, padded)
+    frames = history_frames(self.rep, self.ctx, window["state"], window["sim_ctx"], window["prev_action"],
+                            self.actor_obs)
+    self.history = noisy_history(self.rep, frames, padded, noise=self.actor_obs == "proprio")
     return self.observations()
 
   def reset_from(self, full_state: torch.Tensor, xi: torch.Tensor, motion_time: torch.Tensor,
@@ -114,6 +132,9 @@ class Imagination:
     term_prob = self.rep.termination_prob(self.aux, ref)
     self.last_action = action
     self.motion_times = advance_reference(self.motion, self.motion_times)
-    frame = self.rep.add_sensor_noise(self.rep.proprio_obs(self.rep_state, self.bias, action))
+    if self.actor_obs == "rep_state":
+      frame = self.rep_state
+    else:
+      frame = self.rep.add_sensor_noise(self.rep.proprio_obs(self.rep_state, self.bias, action))
     self.history = torch.cat([self.history[:, 1:], frame.unsqueeze(1)], dim=1)
     return self.observations(), reward, term_prob

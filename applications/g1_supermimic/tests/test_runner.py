@@ -147,3 +147,58 @@ def test_deterministic_evaluation_runs(smoke, synthetic_clips, tmp_path):
   assert len(res["per_start"]) == 2 and res["per_start"][0]["start_frame"] == 0
   assert all(r["steps"] <= r["possible"] for r in res["per_start"])
   assert set(res["mean_tracking_errors"]) >= {"error_body_pos", "error_joint_pos"}
+
+
+@pytest.fixture(scope="module")
+def smoke_rep_state(synthetic_clips, tmp_path_factory):
+  """The official actor observation: noise-free ŝ, history 1."""
+  import dataclasses
+
+  from mjlab.envs import ManagerBasedRlEnv
+
+  from conftest import TEST_DEVICE
+  from g1_supermimic.runner.runner import SuperMimicRunner
+  from g1_supermimic.scripts.train import smoke_cfg
+  from g1_supermimic.task.tracking_cfg import supermimic_tracking_env_cfg
+
+  env = ManagerBasedRlEnv(supermimic_tracking_env_cfg([str(p) for p in synthetic_clips[:2]], num_envs=2),
+                          device=TEST_DEVICE)
+  cfg = dataclasses.replace(smoke_cfg(2), actor_obs="rep_state", history_length=1)
+  runner = SuperMimicRunner(env, cfg, tmp_path_factory.mktemp("rep_state"))
+  yield runner
+  env.close()
+
+
+@pytest.mark.sim
+def test_rep_state_actor_observation(smoke_rep_state, synthetic_clips, tmp_path):
+  r = smoke_rep_state
+  assert r.frame_dim == r.rep.rep_state_dim and r.actor.frame_dim == r.rep.rep_state_dim
+  r.reset()
+  full = r._obs["full_state"]
+  # The actor sees the exact (noise-free) WM state, one frame.
+  assert r._ring.shape == (r.num_envs, 1, r.rep.rep_state_dim)
+  torch.testing.assert_close(r._ring[:, -1], r.rep.represent(full))
+  r.learn(12)  # warm-up + update rounds + imagination with rep_state frames
+  assert r.update_rounds > 0
+  assert math.isfinite(r.update_round()["Policy/objective"])
+  imag = r.imagination
+  assert imag.history.shape[1:] == (1, r.rep.rep_state_dim)
+  torch.testing.assert_close(imag.history[:, -1], imag.rep_state.detach())
+  # Snapshots carry the setting so evaluation rebuilds the same actor.
+  snap = r.policy_snapshot()
+  assert snap["actor_cfg"]["actor_obs"] == "rep_state" and snap["actor_cfg"]["history_length"] == 1
+  path = tmp_path / "snap.pt"
+  torch.save({**snap, "iteration": r.iteration, "wall_seconds": 0.0, "score": None}, path)
+  from g1_supermimic.scripts.evaluate import evaluate
+  res = evaluate(str(path), str(synthetic_clips[0]), starts=2, video=None, video_seconds=0, device="cpu")
+  assert len(res["per_start"]) == 2
+
+
+def test_train_cli_rep_state_sets_history_one():
+  import subprocess
+  import sys
+  out = subprocess.run([sys.executable, "-c",
+                        "import g1_supermimic.scripts.train as t, inspect; src = inspect.getsource(t.main); "
+                        "assert 'actor_obs=\"rep_state\", history_length=1' in src; print('ok')"],
+                       capture_output=True, text=True)
+  assert "ok" in out.stdout, out.stderr[-500:]

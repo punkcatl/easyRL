@@ -38,6 +38,8 @@ def main() -> None:
   p.add_argument("--resume", default=None)
   p.add_argument("--tf32", action=argparse.BooleanOptionalAction, default=None)
   p.add_argument("--smoke", action="store_true")
+  p.add_argument("--seed", type=int, default=None)
+  p.add_argument("--lr-min", type=float, default=None, help="adaptive-KL learning-rate floor (BeyondMimic 1e-5)")
   args = p.parse_args()
 
   from mjlab.envs import ManagerBasedRlEnv
@@ -49,12 +51,19 @@ def main() -> None:
   else:
     cfg, num_envs, motion = PPOSimCfg(save_every_seconds=args.save_every_hours * 3600.0), args.num_envs, args.motion
   repl = {"tf32": gpu if args.tf32 is None else args.tf32}
+  if args.seed is not None:
+    repl["seed"] = args.seed
+  if args.lr_min is not None:
+    repl["lr_min"] = args.lr_min
   if args.hours:
     repl.update(max_wall_seconds=args.hours * 3600.0, max_iterations=10 ** 9)
   cfg = dataclasses.replace(cfg, **repl)
   log_dir = args.log_dir or APP_DIR / "results" / ("ppo_" + time.strftime("%Y-%m-%d_%H-%M-%S"))
   device = "cuda:0" if gpu else "cpu"
-  env = ManagerBasedRlEnv(supermimic_tracking_env_cfg(motion, num_envs=num_envs), device=device)
+  env_cfg = supermimic_tracking_env_cfg(motion, num_envs=num_envs)
+  if args.seed is not None:
+    env_cfg.seed = args.seed  # domain-randomization draws and resets differ per seed too
+  env = ManagerBasedRlEnv(env_cfg, device=device)
   runner = PPOSimRunner(env, cfg, log_dir)
   if args.resume:
     runner.load(args.resume)

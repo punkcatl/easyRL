@@ -78,3 +78,30 @@ def test_wall_clock_checkpoints_keep_latest_and_best(ppo, synthetic_clips):
   assert [p["start_frame"] for p in res["per_start"]] == [0, 40]
   assert all(p["possible"] == n for p, n in zip(res["per_start"], (40, 55), strict=True))
   ppo.save_every_seconds = 0.0
+
+
+@pytest.mark.sim
+def test_reward_log_excludes_timeout_bootstrap(ppo, monkeypatch):
+  """Sim/reward_per_step is the raw reward; the γ·V time-out bootstrap only enters the PPO targets."""
+  if ppo._obs is None:
+    ppo.reset()
+  e, dt = ppo.num_envs, ppo.env.step_dt
+
+  def fake_step(action):
+    t = torch.ones(e, dtype=torch.bool, device=ppo.device)
+    f = torch.zeros(e, dtype=torch.bool, device=ppo.device)
+    return torch.full((e,), 0.01, device=ppo.device), f, t, f  # every step is a time-out
+
+  monkeypatch.setattr(ppo, "_sim_step", fake_step)
+  monkeypatch.setattr(ppo.critic, "forward", lambda x: torch.full((x.shape[0],), 10.0, device=x.device))
+  ppo._log = {}
+  batch = ppo.rollout()
+  s, n = ppo._log["Sim/reward_per_step"]
+  assert s / n == pytest.approx(0.01 / dt)
+  torch.testing.assert_close(batch["reward"], torch.full_like(batch["reward"], 0.01 + ppo.cfg.gamma * 10.0))
+
+
+def test_lr_floor_is_configurable():
+  from g1_supermimic.baselines.ppo_sim import PPOSimCfg
+  assert PPOSimCfg().lr_min == 1e-5  # BeyondMimic / rsl-rl default
+  assert PPOSimCfg(lr_min=1e-4).lr_min == 1e-4

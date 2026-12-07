@@ -71,7 +71,7 @@ def load_policy_state(checkpoint: str) -> tuple[dict, dict, str]:
     return ckpt["actor"], ckpt["actor_cfg"], ckpt["kind"]
   cfg = ckpt["cfg"]
   actor_cfg = {"latent_dim": cfg["latent_dim"], "hidden": list(cfg["actor_hidden"]),
-               "history_length": cfg["history_length"]}
+               "history_length": cfg["history_length"], "actor_obs": cfg.get("actor_obs", "proprio")}
   if "dynamics" in ckpt:
     return ckpt["actor"], actor_cfg, "supermimic"
   mean = {k[len("mean_net."):]: v for k, v in ckpt["actor"].items() if k.startswith("mean_net.")}
@@ -94,7 +94,7 @@ def evaluate(checkpoint: str, motion: str, starts: int, video: str | None, video
     starts = len(resolve_motion_files(motion))
   env = ManagerBasedRlEnv(deterministic_env_cfg(motion, starts), device=device)
   sim = SimRunner(env, Path(checkpoint).parent / "eval_tb", seed=0, history_length=actor_cfg["history_length"],
-                  sampler_cfg=None)
+                  sampler_cfg=None, actor_obs=actor_cfg.get("actor_obs", "proprio"))
   actor = MotionTrackingActor(sim.actor_goal_dim, sim.frame_dim, sim.num_actions, actor_cfg["history_length"],
                               actor_cfg["latent_dim"], tuple(actor_cfg["hidden"])).to(env.device)
   actor.load_state_dict(state)

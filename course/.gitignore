@@ -1,0 +1,5 @@
+# 训练结果缓存（可随时删除重算）
+.cache/
+__pycache__/
+*.pyc
+.pytest_cache/

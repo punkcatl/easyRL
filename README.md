@@ -2,6 +2,8 @@
 
 A progressive reinforcement learning project for autonomous driving PnC engineers. Learn RL from scratch by implementing algorithms step-by-step and applying them to lane-keeping tasks in highway-env.
 
+**New: [RL course](course/README.md)**: an 18-lesson beginner course (theory, Python code, experiments, and an offline interactive HTML page per lesson). Open `course/site/index.html` to start.
+
 ## Learning Path
 
 ```
@@ -115,6 +117,8 @@ PPO is the most widely used RL algorithm in autonomous driving. Spend extra time
 # easyRL (中文版)
 
 面向自动驾驶规划控制工程师的渐进式强化学习项目。从零开始逐步实现 RL 算法，并将其应用于 highway-env 的车道保持任务。
+
+**新增：[强化学习课程](course/README.md)**：18 课零基础课程（每课包含原理、Python 代码、实验和一份可离线打开的交互式 HTML 页面）。打开 `course/site/index.html` 开始阅读。
 
 ## 学习路径
 

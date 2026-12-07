@@ -8,8 +8,8 @@ Paper-faithful AMP reproduction on Unitree G1 (mjlab). Design: `docs/design/amp/
 
 | Location | Content |
 |----------|---------|
-| `~/Desktop/myRL/data/lafan1_g1/raw/` | 40 original CSVs (87 MB) |
-| `~/Desktop/myRL/data/lafan1_g1/npz/` | 40 mjlab motion npz files at 50 Hz |
+| `$LAFAN1_G1_DIR/raw/` | 40 original CSVs (87 MB) |
+| `$LAFAN1_G1_DIR/npz/` | 40 mjlab motion npz files at 50 Hz |
 
 **Conversion:** `python -m g1_amp.motion.convert_lafan`. Reproduces mjlab's `csv_to_npz.py` (30 → 50 fps lerp/slerp, `torch.gradient` velocities, SO(3) central difference) and computes body states with plain MuJoCo on mjlab's G1 tracking scene. A test checks body poses and velocities against an mjlab (mujoco-warp, CPU) simulation to within 2e-4. All 40 clips convert in about 30 s.
 
@@ -378,8 +378,8 @@ Two more runs of the **E1-r3 setting** (constant LR; `walk1_subject5`, `w_G = 0`
 
 | 位置 | 内容 |
 |------|------|
-| `~/Desktop/myRL/data/lafan1_g1/raw/` | 40 个原始 CSV（87 MB） |
-| `~/Desktop/myRL/data/lafan1_g1/npz/` | 40 个 50 Hz 的 mjlab 动作 npz 文件 |
+| `$LAFAN1_G1_DIR/raw/` | 40 个原始 CSV（87 MB） |
+| `$LAFAN1_G1_DIR/npz/` | 40 个 50 Hz 的 mjlab 动作 npz 文件 |
 
 **转换：** `python -m g1_amp.motion.convert_lafan`。复现了 mjlab 的 `csv_to_npz.py`（30 → 50 fps 的线性插值和球面插值、`torch.gradient` 求速度、SO(3) 中心差分），并在 mjlab 的 G1 tracking 场景上用原生 MuJoCo 计算各连杆状态。有一个测试把连杆位姿和速度与 mjlab（mujoco-warp，CPU）仿真的结果对比，误差在 2e-4 以内。40 个片段转换总共约 30 秒。
 

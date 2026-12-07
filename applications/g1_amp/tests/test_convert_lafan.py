@@ -14,8 +14,9 @@ import torch
 from g1_amp.motion import convert_lafan as cl
 from g1_amp.robots import BODY_NAMES, JOINT_NAMES
 from mjlab.utils.lab_api.math import quat_slerp
+from g1_amp.paths import RAW_DIR
 
-RAW = (Path.home() / "Desktop/myRL/data/lafan1_g1/raw")
+RAW = RAW_DIR
 CLIP = RAW / "walk1_subject1.csv"
 needs_data = pytest.mark.skipif(not CLIP.exists(), reason="LAFAN1 data not downloaded")
 

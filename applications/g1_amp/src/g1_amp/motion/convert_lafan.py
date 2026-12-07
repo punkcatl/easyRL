@@ -26,8 +26,8 @@ The data is LAFAN1 (CC BY-NC-ND 4.0): output goes outside the repository.
 
 Usage:
   python -m g1_amp.motion.convert_lafan \
-    --raw-dir ~/Desktop/myRL/data/lafan1_g1/raw \
-    --out-dir ~/Desktop/myRL/data/lafan1_g1/npz
+    --raw-dir $LAFAN1_G1_DIR/raw \
+    --out-dir $LAFAN1_G1_DIR/npz
 """
 
 from __future__ import annotations
@@ -40,9 +40,10 @@ import torch
 
 from g1_amp.robots import BODY_NAMES, JOINT_NAMES
 from mjlab.utils.lab_api.math import axis_angle_from_quat, quat_conjugate, quat_mul
+from g1_amp.paths import NPZ_DIR, RAW_DIR
 
-DEFAULT_RAW = (Path.home() / "Desktop/myRL/data/lafan1_g1/raw")
-DEFAULT_OUT = (Path.home() / "Desktop/myRL/data/lafan1_g1/npz")
+DEFAULT_RAW = RAW_DIR
+DEFAULT_OUT = NPZ_DIR
 
 
 # ---------------------------------------------------------------------------

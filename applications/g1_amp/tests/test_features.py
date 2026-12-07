@@ -10,8 +10,9 @@ import torch
 from g1_amp.amp import features as F
 from g1_amp.robots import BODY_NAMES, KEY_BODY_NAMES
 from mjlab.utils.lab_api.math import quat_apply, quat_from_euler_xyz, quat_mul
+from g1_amp.paths import NPZ_DIR
 
-NPZ = (Path.home() / "Desktop/myRL/data/lafan1_g1/npz/walk1_subject5.npz")
+NPZ = NPZ_DIR / "walk1_subject5.npz"
 needs_data = pytest.mark.skipif(not NPZ.exists(), reason="converted LAFAN1 data missing")
 
 

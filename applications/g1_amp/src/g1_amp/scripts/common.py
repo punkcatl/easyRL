@@ -6,8 +6,9 @@ from pathlib import Path
 
 from g1_amp.agent.ppo_amp import AMPConfig
 from g1_amp.amp.features import root_flags
+from g1_amp.paths import NPZ_DIR
 
-DATA = (Path.home() / "Desktop/myRL/data/lafan1_g1/npz")
+DATA = NPZ_DIR
 APP = Path(__file__).resolve().parents[3]  # applications/g1_amp
 RESULTS = APP / "results"
 

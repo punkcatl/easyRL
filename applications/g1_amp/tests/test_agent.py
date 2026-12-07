@@ -7,6 +7,7 @@ import pytest
 import torch
 
 from g1_amp.agent.ppo_amp import AMPAgent, AMPConfig, compute_gae
+from g1_amp.paths import NPZ_DIR
 
 RESET_VALUE = -50.0
 DRIFT = 0.1
@@ -137,7 +138,7 @@ def test_gae_bootstraps_truncation_not_termination():
   torch.testing.assert_close(ret, adv * 0 + ret)  # returns = adv + values (shape check)
 
 
-NPZ = (Path.home() / "Desktop/myRL/data/lafan1_g1/npz/walk1_subject5.npz")
+NPZ = NPZ_DIR / "walk1_subject5.npz"
 
 
 @pytest.mark.slow

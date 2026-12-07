@@ -8,7 +8,7 @@ Run the authors' official SuperMimic code on the same 40 LAFAN1 G1 clips with a 
 
 | Item | Value |
 |------|-------|
-| Code | [HybridRobotics/supermimic](https://github.com/HybridRobotics/supermimic) `5fb92297ab4f`, [HybridRobotics/mjlab_research](https://github.com/HybridRobotics/mjlab_research) `379c55e88b1d`, cloned as siblings in `~/Desktop/myRL/supermimic_ws/` (outside the repo) |
+| Code | [HybridRobotics/supermimic](https://github.com/HybridRobotics/supermimic) `5fb92297ab4f`, [HybridRobotics/mjlab_research](https://github.com/HybridRobotics/mjlab_research) `379c55e88b1d`, cloned as siblings in `../supermimic_ws/` (outside the repo) |
 | Environment | `uv sync`: Python 3.13.18, torch 2.15.0+cu132, CUDA available on the RTX A4000 despite the NVML mismatch |
 | Data | The same 40 raw LAFAN1 G1 CSVs converted with the official `mjlab.scripts.csv_to_npz.MotionLoader` (root-only format plus `joint_names`): 441,140 frames = 2.4508 h, in `supermimic_ws/data/npz/`. Ours: 441,120 frames; the official converter also keeps each clip's end frame |
 | Task | `SuperMimic-GenCoord-G1` |
@@ -100,7 +100,7 @@ Throughput: official 2.45 iterations/s over its 6 h (shared GPU); ours 0.91 iter
 
 | 项目 | 取值 |
 |------|------|
-| 代码 | [HybridRobotics/supermimic](https://github.com/HybridRobotics/supermimic) `5fb92297ab4f`、[HybridRobotics/mjlab_research](https://github.com/HybridRobotics/mjlab_research) `379c55e88b1d`，同级克隆在仓库外的 `~/Desktop/myRL/supermimic_ws/` |
+| 代码 | [HybridRobotics/supermimic](https://github.com/HybridRobotics/supermimic) `5fb92297ab4f`、[HybridRobotics/mjlab_research](https://github.com/HybridRobotics/mjlab_research) `379c55e88b1d`，同级克隆在仓库外的 `../supermimic_ws/` |
 | 环境 | `uv sync`：Python 3.13.18、torch 2.15.0+cu132；尽管 NVML 版本不匹配，CUDA 在 RTX A4000 上可用 |
 | 数据 | 同样的 40 个原始 LAFAN1 G1 CSV，用官方的 `mjlab.scripts.csv_to_npz.MotionLoader` 转换（只存根节点状态并带 `joint_names`）：441,140 帧 = 2.4508 小时，放在 `supermimic_ws/data/npz/`。我们的是 441,120 帧；官方转换器会保留每段片段的最后一帧 |
 | 任务 | `SuperMimic-GenCoord-G1` |

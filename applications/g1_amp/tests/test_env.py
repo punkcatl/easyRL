@@ -5,8 +5,9 @@ from pathlib import Path
 
 import pytest
 import torch
+from g1_amp.paths import NPZ_DIR
 
-NPZ = (Path.home() / "Desktop/myRL/data/lafan1_g1/npz/walk1_subject5.npz")
+NPZ = NPZ_DIR / "walk1_subject5.npz"
 pytestmark = [pytest.mark.slow, pytest.mark.skipif(not NPZ.exists(), reason="converted data missing")]
 
 

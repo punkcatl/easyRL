@@ -207,7 +207,7 @@ Deterministic evaluation on all 40 clips from frame 0 (hourly snapshots; first 1
 
 ## Milestone 10: S7 official-code reference (planned before running, 2026-12-07)
 
-- **Code:** HybridRobotics/supermimic `5fb9229` + HybridRobotics/mjlab_research `379c55e` (siblings in `~/Desktop/myRL/supermimic_ws/`, outside the repo), Python 3.13.18, torch 2.15 (cu132), via `uv sync`.
+- **Code:** HybridRobotics/supermimic `5fb9229` + HybridRobotics/mjlab_research `379c55e` (siblings in `../supermimic_ws/`, outside the repo), Python 3.13.18, torch 2.15 (cu132), via `uv sync`.
 - **Data:** the same 40 LAFAN1 G1 CSVs converted with the official `csv_to_npz.MotionLoader` (root-only format + `joint_names`), 441,140 frames = 2.4508 h, in `supermimic_ws/data/npz/` (ours: 441,120 frames; the official converter includes each clip's end frame).
 - **Run (`supermimic_ws/runs/s7_r1`):** task `SuperMimic-GenCoord-G1`, official defaults except the A4000 match: 2048 envs, WM 10 x 2048 windows (default), 1024 imagined rollouts per update (`--runner.policy.batch-size 1024`), `replay_ratio = 16` (default), so 0.2 update rounds per simulator step as in ours. Official numerics kept (bf16 autocast in the dynamics/policy, CUDA graphs), unlike our fp32/TF32. W&B offline. 6 h wall-clock budget. Launched only when total GPU use stays ≤ ~14 GiB.
 - **Evaluation:** official actor checkpoints evaluated with the same deterministic protocol as ours (each of the 40 clips once from frame 0, friction 1.0, no DR, no observation noise, normalized return = undiscounted reward sum / max), compared at matched wall clock and matched update rounds with `results/s3_r1/eval/*.json`.
@@ -445,7 +445,7 @@ Deterministic evaluation on all 40 clips from frame 0 (hourly snapshots; first 1
 
 ## 节点 10：S7 官方代码对照（运行前计划，2026-12-07）
 
-- **代码：** HybridRobotics/supermimic `5fb9229` + HybridRobotics/mjlab_research `379c55e`（同级放在仓库外的 `~/Desktop/myRL/supermimic_ws/`），Python 3.13.18、torch 2.15（cu132），用 `uv sync` 安装。
+- **代码：** HybridRobotics/supermimic `5fb9229` + HybridRobotics/mjlab_research `379c55e`（同级放在仓库外的 `../supermimic_ws/`），Python 3.13.18、torch 2.15（cu132），用 `uv sync` 安装。
 - **数据：** 同样的 40 个 LAFAN1 G1 CSV，用官方的 `csv_to_npz.MotionLoader` 转换（只存根节点状态并带 `joint_names`），共 441,140 帧 = 2.4508 小时，放在 `supermimic_ws/data/npz/`（我们的是 441,120 帧；官方转换器包含每段片段的最后一帧）。
 - **运行（`supermimic_ws/runs/s7_r1`）：** 任务 `SuperMimic-GenCoord-G1`，除与 A4000 配置对齐的几项外都用官方默认值：2048 个环境，世界模型每次 10 × 2048 个窗口（默认），每次更新 1024 条想象轨迹（`--runner.policy.batch-size 1024`），`replay_ratio = 16`（默认），即和我们一样每个仿真步 0.2 轮更新。保留官方的数值设置（动力学和策略用 bf16 autocast、CUDA graph），与我们的 fp32/TF32 不同。W&B 离线。墙钟预算 6 小时。只在 GPU 总占用不超过约 14 GiB 时启动。
 - **评估：** 官方 actor 的 checkpoint 用与我们相同的确定性协议评估（40 段各从第 0 帧跑一次，摩擦 1.0，无域随机化，无观测噪声，归一化回报 = 未折扣 reward 之和 / 最大值），在相同墙钟时间和相同更新轮数下与 `results/s3_r1/eval/*.json` 对比。

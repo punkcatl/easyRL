@@ -9,8 +9,9 @@ import torch
 from g1_amp.amp import features as F
 from g1_amp.motion.motion_lib import MotionLib
 from g1_amp.robots import BODY_NAMES, KEY_BODY_NAMES
+from g1_amp.paths import NPZ_DIR
 
-NPZ = (Path.home() / "Desktop/myRL/data/lafan1_g1/npz")
+NPZ = NPZ_DIR
 J0 = 12  # feature index of joint_pos[0] with the default flags (tilt on, height off)
 
 

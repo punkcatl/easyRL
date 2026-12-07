@@ -54,7 +54,7 @@ def test_cliff_rules():
     env.reset()
     s2, r, done, _, _ = env.step(1)      # 从起点右移掉崖
     assert r == -100.0 and s2 == env.start and not done
-    # 沿最上方绕行到终点：上 1 次、右 11 次、下 3 次
+    # 沿最上方绕行到终点：上 3 次、右 11 次、下 3 次
     env.reset()
     total, done = 0.0, False
     for a in [0] * 3 + [1] * 11 + [2] * 3:

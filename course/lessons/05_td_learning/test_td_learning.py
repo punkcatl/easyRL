@@ -55,8 +55,8 @@ def test_prediction_converges_to_true_values(fn, alpha):
     assert np.allclose(np.mean(snaps_avg, axis=0), td.RW_TRUE, atol=0.05)
 
 
-def test_td_beats_mc_on_random_walk_early():
-    """Sutton 图 6.2 的结论：同样 100 个 episode，TD(0) 的平均 RMS 误差比常数步长 MC 小。"""
+def test_td_beats_mc_on_random_walk_within_100_episodes():
+    """Sutton 图 6.2 的结论：同样 100 个 episode，TD(0) 的平均 RMS 误差（第 81–100 个 episode）比常数步长 MC 小。"""
     td_err = np.mean([td.td0_prediction(100, 0.1, s)[0][-20:].mean() for s in range(30)])
     mc_err = np.mean([td.mc_prediction(100, 0.02, s)[0][-20:].mean() for s in range(30)])
     assert td_err < mc_err
@@ -174,6 +174,19 @@ def test_expected_sarsa_with_zero_eps_equals_q_learning_target():
     assert td.epsilon_greedy_probs(q, 0.0) @ q == pytest.approx(q.max())
 
 
+@pytest.mark.parametrize("method", list(td.METHODS))
+def test_truncation_still_bootstraps(method):
+    """截断（步数上限）不是终止：目标仍要加 γQ(s',·)。
+
+    走廊 "S..G"、每个 episode 只走 1 步就截断（永远到不了终点），α=1、γ=1。
+    若把截断当终止，所有被更新过的 Q 都恰好是 −1；正确自举时“撞墙留在起点”的动作还要加上起点自己的价值（≤ −1），降到 −2 或更低。
+    """
+    env = GridWorld(["S..G"], max_steps=1)
+    res = td.run_control(method, env, 200, 1.0, 0.5, 1.0, seed=0)
+    assert np.all(res.lengths == 1)
+    assert res.Q[env.start].min() < -1.5
+
+
 def test_double_q_learns_cliff():
     env = make_cliff()
     res = td.double_q_learning(env, 800, 0.5, 0.1, 1.0, seed=1)
@@ -183,10 +196,28 @@ def test_double_q_learns_cliff():
 
 
 def test_falls_per_episode_inverse():
-    env = make_cliff()
+    """由 (回报, 步数) 反推的掉崖次数，应等于训练时实际记录到的 −100 奖励次数。"""
+    class CountFalls:
+        def __init__(self, env):
+            self.env, self.falls = env, []
+
+        def __getattr__(self, name):
+            return getattr(self.env, name)
+
+        def reset(self, seed=None):
+            self.falls.append(0)
+            return self.env.reset(seed=seed)
+
+        def step(self, a):
+            out = self.env.step(a)
+            self.falls[-1] += int(out[1] == -100.0)
+            return out
+
+    env = CountFalls(make_cliff())
     res = td.q_learning(env, 50, 0.5, 0.1, 1.0, seed=0)
     f = td.falls_per_episode(res.returns, res.lengths)
-    assert np.allclose(f, np.round(f)) and (f >= 0).all()
+    assert np.allclose(f, env.falls)
+    assert sum(env.falls) > 0                 # 确实发生过掉崖，测试不是空转
 
 
 # ---------------------------------------------------------------------------

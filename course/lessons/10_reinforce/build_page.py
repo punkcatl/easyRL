@@ -114,7 +114,8 @@ V = {
     "toy_n": f"{F.TOY_N}",
     # 高斯策略 REINFORCE
     "gm_nb30_sd": f2(gm_nb30.std()), "gm_b30_sd": f3(gm_b30.std()), "gm_nb0_sd": f2(gm_nb0.std()),
-    "gm_nb30_ok": f"{int((np.abs(gm_nb30 - 1) < 0.1).sum())}", "gm_b30_ok": f"{int((np.abs(gm_b30 - 1) < 0.1).sum())}",
+    "gm_nb30_ok": (lambda n: "没有一个" if n == 0 else f"只有 {n} 个")(int((np.abs(gm_nb30 - 1) < 0.1).sum())),
+    "gm_b30_ok": f"{int((np.abs(gm_b30 - 1) < 0.1).sum())}",
     # CartPole 网格
     "total": f"{F.TOTAL:,}", "nseeds": f"{len(F.SEEDS)}", "n_params": f"{n_params:,}",
     "d_lr": f"{D['lr']:g}", "d_bs": f"{D['batch_episodes']}",
@@ -601,7 +602,7 @@ page.section(
               caption="高斯策略 REINFORCE（`gauss_toy_reinforce`），20 个 seed。左：均值 μ，黄色虚线是最优动作 a* = 1；右：标准差 σ。"
                       "实线是均值，色带是 20 个 seed 的最小~最大范围。"),
     try_it("步长 α = 0.01、无基线，把奖励偏移 R0 从 0 拖到 10、30：期望梯度完全一样（R0 是常数，对 μ 没有影响），"
-           "但最终 μ 的标准差从 @gm_nb0_sd@ 涨到 @gm_nb30_sd@，R0 = 30 时 20 个 seed 中只有 @gm_nb30_ok@ 个落在 a* ± 0.1 里。"
+           "但最终 μ 的标准差从 @gm_nb0_sd@ 涨到 @gm_nb30_sd@，R0 = 30 时 20 个 seed 中@gm_nb30_ok@落在 a* ± 0.1 里。"
            "切到\"有基线\"：三个 R0 的最终结果几乎一样（R0 = 30 时前几十步基线还没跟上，色带比另外两个宽一些；R0 = 30 时标准差 @gm_b30_sd@，@gm_b30_ok@/20 个 seed 收敛）——基线把 R0 自动减掉了。"
            "再看右图：σ 在训练中逐渐变小，策略自己决定\"该少探索了\"。"),
     T("""

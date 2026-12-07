@@ -176,7 +176,7 @@ def advantage_stats(chain: RoadChain, gamma: float, kappa: float, lams: Sequence
                     seed: int = 0, critic_seed: int = 11) -> Dict[str, np.ndarray]:
     """在 RoadChain 的每个 (s, a) 起点上测 GAE(λ) 与 n 步优势的偏差² 和方差，再对起点取平均。
 
-    估计目标是 Q(s,a) − V̂(s)：基线 V̂(s) 不改变策略梯度的期望（见原理第 3 步），
+    估计目标是 Q(s,a) − V̂(s)：基线 V̂(s) 不改变策略梯度的期望（见原理第 1 步），
     所以一个"好"的优势估计只需要把 Q(s,a) 估准。λ = 1 时估计量 = 折扣回报 − V̂(s)，无偏。
     偏差用状态分布递推精确计算（expected_deltas），方差用 M 条采样轨迹估计。
     """

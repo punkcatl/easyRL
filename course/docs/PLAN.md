@@ -9,9 +9,9 @@
 ## 总体设计
 
 - **贯穿例子**：
-  - 表格阶段：网格世界（`GridWorld`，含"停车场"地图）和悬崖行走（`make_cliff`），02→07 课反复使用，DP / MC / TD / n 步在同一张地图上对比。
-  - 深度阶段：跟车环境（`CarFollowingEnv`，与 classic-pnc 的 PID / LQR / MPC 跟车是同一个问题），08 课用离散动作版，13/14/15/17 课用连续版；经典 ACC 反馈 `acc_baseline` 一直作为对照基线。
-  - 决策阶段：三车道换道（`LaneChangeEnv`），11/12/16/17 课使用；CartPole（gymnasium 自带）作为深度 RL 的"冒烟测试"环境。
+  - 表格阶段：网格世界（`GridWorld`，含"停车场"地图）和悬崖行走（`make_cliff`），02→06 课反复使用，DP / MC / TD / n 步在同一张地图上对比。
+  - 深度阶段：跟车环境（`CarFollowingEnv`，与 classic-pnc 的 PID / LQR / MPC 跟车是同一个问题），00、08 课用离散动作版，15、17 课用连续版；经典 ACC 反馈 `acc_baseline` 作为对照基线。连续控制（12/13/14/16 课）实际用的是各课自带的车道保持（横向控制）环境 + LQR 基线（`algos/ppo_lane_keeping.py`、`algos/ddpg_td3_env.py`、`algos/imitation_offline_env.py`；14 课复用 13 课的环境，另加 Pendulum）。
+  - 决策阶段：三车道换道（`LaneChangeEnv`），17 课使用（11 课的 `make_env("LaneChange")` 留作练习入口，正文实验用 CartPole 和 RoadChain）；CartPole（gymnasium 自带）作为深度 RL 的"冒烟测试"环境（10、11 课）。
 - **与 classic-pnc 呼应**：只写文字"见 classic-pnc 第 N 课"，不做跨仓库链接。
 - **计算预算**：只用 CPU；每个训练进程 `torch.set_num_threads(1~2)`；单课生成页面的总训练时间 ≤ 15 分钟（有缓存时 ≤ 1 分钟）；多 seed（通常 3~5 个）用 `pmap` 并行，单课并行进程 ≤ 4。
 - **展示随机性**：所有训练曲线都是多 seed"均值 ± 范围"，横轴写明是 episode 还是环境步数。
@@ -110,22 +110,22 @@
 
 **11_actor_critic Actor-Critic 与 GAE**
 - 优势函数、A2C（同步多环境）、TD 误差作优势、GAE(λ) 在偏差-方差之间折中、熵正则。
-- 环境：CartPole、换道 `LaneChangeEnv`。
+- 环境：CartPole、换道 `LaneChangeEnv`。（实际实现：CartPole + 可精确求解的 RoadChain 小 MDP。）
 - 交互：λ × γ 网格；评论家学习率相对演员学习率。
 
 **12_ppo PPO**
 - 信赖域直觉（TRPO 一句话）、裁剪目标、多轮小批量更新、价值裁剪/优势标准化/学习率退火等工程细节、KL 监控。
-- 环境：换道决策（离散），或连续跟车。
+- 环境：换道决策（离散），或连续跟车。（实际实现：向量化车道保持环境 + LQR 基线，`algos/ppo_lane_keeping.py`。）
 - 交互：裁剪系数 ε × 更新轮数；KL 与裁剪比例曲线；"PPO 的 37 个细节"中最关键的几个开关。
 
 **13_ddpg_td3 连续控制：DDPG 与 TD3**
 - 确定性策略梯度、DDPG（Actor + Q 评论家 + 回放 + 目标网络 + 探索噪声）、TD3 三件套（双 Q 取小、目标策略平滑、延迟更新）。
-- 环境：连续跟车 `CarFollowingEnv()`，与 `acc_baseline`、LQR（见 classic-pnc 第 14、15 课）对比。
+- 环境：连续跟车 `CarFollowingEnv()`，与 `acc_baseline`、LQR（见 classic-pnc 第 14、15 课）对比。（实际实现：车道保持环境 + LQR 横向控制基线，`algos/ddpg_td3_env.py`。）
 - 交互：探索噪声 × τ；DDPG vs TD3 的过估计与稳定性（多 seed）。
 
 **14_sac SAC**
 - 最大熵目标、软 Q 与软贝尔曼方程、重参数化技巧、tanh 压缩的对数概率修正、自动温度调节。
-- 环境：连续跟车（与 13 课同设定对比）。
+- 环境：连续跟车（与 13 课同设定对比）。（实际实现：Pendulum + 13 课的车道保持环境。）
 - 交互：温度 α（固定/自动）× 目标熵；策略熵曲线；与 TD3 对比样本效率。
 
 ### 阶段 4：进阶与应用
@@ -137,7 +137,7 @@
 
 **16_imitation_offline 模仿学习与离线 RL**
 - 行为克隆（BC）与协变量偏移（误差复合）、DAgger、离线 RL 的分布外动作问题、CQL（保守 Q）。
-- 数据：用 `acc_baseline` / 规则换道策略生成专家与混合质量数据集。
+- 数据：用 `acc_baseline` / 规则换道策略生成专家与混合质量数据集。（实际实现：车道保持环境 + LQR 专家，`algos/imitation_offline_env.py`。）
 - 交互：示范数据量 × 噪声；BC vs DAgger vs CQL 在不同数据质量下的表现。
 
 **17_rl_for_driving 自动驾驶中的 RL（综合项目）**
@@ -161,12 +161,12 @@
 
 ### 测试
 
-`make test`：323 个测试全部通过，约 125 s（2 线程）。
+`make test`：327 个测试全部通过，约 125 s（2 线程）。
 
 | 范围 | 测试数 |
 |---|---|
 | tests/（common / envs / site） | 34 |
-| 00–05 | 9 / 19 / 17 / 12 / 15 / 18 |
+| 00–05 | 9 / 19 / 17 / 12 / 15 / 22 |
 | 06–11 | 24 / 20 / 10 / 11 / 16 / 18 |
 | 12–17 | 12 / 26 / 17 / 15 / 13 / 15 |
 | _demo_template | 2 |

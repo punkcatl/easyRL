@@ -286,7 +286,7 @@ def run_control(method: str, env, n_episodes: int, alpha: float, eps: float, gam
 
 
 def greedy_path(env, Q: np.ndarray, max_len: int = 100) -> List[int]:
-    """从起点按 argmax Q 走（确定性环境；平局取编号最小的动作），返回经过的状态序列。
+    """从起点按 argmax Q 走（平局取编号最小的动作；有打滑时每步取概率最大的那个结果），返回经过的状态序列。
 
     超过 max_len 步还没到终点（例如原地打转）就停下，调用方可据此判断"贪心策略没学会"。
     """
@@ -298,18 +298,6 @@ def greedy_path(env, Q: np.ndarray, max_len: int = 100) -> List[int]:
         s = max(outs, key=lambda o: o[0])[1]
         path.append(s)
     return path
-
-
-def path_return(env, path: List[int]) -> float:
-    """贪心路径的回报（不打折）：掉下悬崖的那一步会把路径送回起点，这里按模型累加真实奖励。"""
-    total = 0.0
-    s = path[0]
-    for s2 in path[1:]:
-        # 在模型里找能从 s 到 s2 的动作对应的奖励
-        rewards = [r for a in range(env.n_actions) for p, ss, r, _ in env.P[s][a] if ss == s2 and p > 0]
-        total += max(rewards) if rewards else 0.0
-        s = s2
-    return total
 
 
 def q_value_iteration(env, gamma: float, tol: float = 1e-10, max_iter: int = 100_000) -> np.ndarray:

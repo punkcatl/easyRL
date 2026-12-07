@@ -432,7 +432,8 @@ def _interp_weights(x, grid):
 
 def stop_line_step(cfg: StopLineConfig, s, v, a):
     """双积分器一步（零阶保持）：v' = v + a·dt，s' = s + (v + v')/2·dt（速度没减到 0 时就是 s + v·dt + a·dt²/2）。
-    速度减到 0 就停住（v' 不小于 0）。"""
+    速度减到 0 就停住（v' 不小于 0）。注意：一步之内速度就减到 0 时，这里仍按 (v + 0)/2·dt 算位移，
+    比真实的零阶保持位移 v²/(2|a|) 略大（低速最后一步多算一点）；DP 与 LQR 的仿真用的是同一个模型，对比结论不受影响。"""
     v2 = np.maximum(v + a * cfg.dt, 0.0)
     return s + 0.5 * (v + v2) * cfg.dt, v2
 

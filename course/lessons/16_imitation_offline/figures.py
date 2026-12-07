@@ -284,8 +284,8 @@ def fig_raster():
                     "a": np.where(img.ravel() > 0.15, 1.0, 0.0)},
             "bad": {"x": XX[unseen], "y": YY[unseen]},
             "metrics": {"车道线落在\"没亮过\"的格子数": f"{int(unseen.sum())}",
-                        "示范里最大 |e_y|（1 s 后）": f"{cov_all['ey_' + key] * 100:.1f} cm",
-                        "示范里最大 |e_ψ|（1 s 后）": f"{cov_all['epsi_' + key]:.3f} rad"},
+                        "示范里最大 |e_y|（1 s 后）": f"{cov_all['ey_' + key] * 100:.2f} cm",
+                        "示范里最大 |e_ψ|（1 s 后）": f"{cov_all['epsi_' + key]:.4f} rad"},
         }
 
     grid = pp.ParamGrid([pp.Param("data", list(RASTER_DATA), "训练数据（4 条示范）", widget="select",
@@ -450,7 +450,7 @@ def fig_toy():
     grid = pp.ParamGrid([pp.Param("alpha", [0.0, 0.03, 0.1, 0.3, 1.0, 3.0], "CQL 系数 α", default=0.0),
                          pp.Param("spread", [0.05, 0.1, 0.3, 0.6], "数据里动作的分散程度 σ_β", default=0.1)], compute)
     f = pp.make_figure("单状态问题：拟合的 Q̂(a)（5 次随机初始化）与真实 Q(a)", "动作 a（归一化转角）", "Q",
-                       height=360, y_range=(-5.2, 2.6))
+                       height=360, y_range=(-5.2, 3.6))
     f.line(TOY_GRID, IO.toy_true_q(TOY_GRID), color=pp.COLORS["accent"], line_width=2.5, line_dash="dashed",
            legend_label="真实 Q(a)")
     pp.add_band(f, grid.source("fit"), color=pp.COLORS["primary"], legend_label="拟合 Q̂(a)：均值与范围")
@@ -580,7 +580,7 @@ def long_mix_numbers():
 
 def fig_long():
     f1 = pp.make_figure("Q 估计（对数纵轴）", "梯度更新次数", "起点 max_a Q(s₀,a)", height=300, y_axis_type="log",
-                        y_range=(8, 2000))
+                        y_range=(5, 2000))
     f2 = pp.make_figure("真实折扣回报（贪心策略）", "梯度更新次数", "折扣回报", height=300, y_range=(-1, 22))
     for a, color, name in zip(LONG_ALPHAS, (pp.COLORS["danger"], pp.COLORS["primary"]), ("离线 DQN（α = 0）", "CQL（α = 0.5）")):
         logs = [long_run(a, s) for s in SEEDS]

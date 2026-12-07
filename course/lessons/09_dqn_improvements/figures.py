@@ -182,7 +182,7 @@ def fig_bias_mdp():
                        line_dash="dashed"))
     f1.legend.location = "top_right"
     f2 = pp.make_figure("Q(A, 左) 的估计", "episode", "Q(A, 左)", height=290)
-    f2.y_range.start = -0.13              # 让 −0.1 的真实值参考线始终在图内（上限随数据自动变化）
+    f2.y_range.start = -0.16              # 让 −0.1 的真实值参考线和 1 个动作时略低于它的曲线末端都在图内（上限随数据自动变化）
     s2 = grid.source("qa")
     f2.line("x", "q", source=s2, color=pp.COLORS["danger"], line_width=2, legend_label="Q-learning")
     f2.line("x", "d", source=s2, color=pp.COLORS["primary"], line_width=2, legend_label="Double Q-learning")

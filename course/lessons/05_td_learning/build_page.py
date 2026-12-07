@@ -66,13 +66,13 @@ V = {
     "mn_s10": _f(N["mn_single_10"], 2), "mn_d10": _f(N["mn_double_10"], 2),
     "mb_q_peak": f"{N['mb_10_q_peak']:.0f}", "mb_q_last": _f(N["mb_10_q_last"]),
     "mb_d_last": _f(N["mb_10_d_last"]), "mb_q1_peak": f"{N['mb_1_q_peak']:.0f}",
-    "mb_q50_peak": f"{N['mb_50_q_peak']:.0f}",
+    "mb_q50_peak": f"{N['mb_50_q_peak']:.0f}", "mb_q1_last": _f(N["mb_1_q_last"]),
     "sw_s_i05": _f(N["sw_interim_sarsa"][0.5]), "sw_s_i10": _f(N["sw_interim_sarsa"][1.0]),
     "sw_s_a01": _f(N["sw_asym_sarsa"][0.1]), "sw_s_a10": _f(N["sw_asym_sarsa"][1.0]),
     "sw_e_a10": _f(N["sw_asym_expected_sarsa"][1.0]), "sw_e_a01": _f(N["sw_asym_expected_sarsa"][0.1]),
     "sw_q_a10": _f(N["sw_asym_q_learning"][1.0]),
     "sw_d_i01": _f(N["sw_interim_double_q"][0.1]), "sw_q_i01": _f(N["sw_interim_q_learning"][0.1]),
-    "e_reached": str(N["cl_expected_sarsa_reached"]), "e_r01": str(N["cl_e_reached_a0.1"]),
+    "e_reached": str(N["cl_expected_sarsa_reached"]), "q_reached": str(N["cl_q_learning_reached"]), "e_r01": str(N["cl_e_reached_a0.1"]),
     "q_rmin": str(N["cl_q_reached_min"]), "eps005_s": f"{N['cl_eps005_sarsa_plen']:.0f}",
 }
 # 正文里以文字形式写死的定性结论，在这里用数据核对，结论变了就报错（避免页面和实验对不上）
@@ -81,6 +81,7 @@ assert N["cl_q_reached_min"] == F.N_SEEDS                                 # "Q-l
 assert N["cl_eps005_sarsa_plen"] == 17                                    # "ε=0.05 时已退到最上面一行（17 步）"
 assert N["cl_g09_s_last"] < N["cl_g09_q_last"]                            # "γ=0.9 时 SARSA 训练回报反而比 Q-learning 差"
 assert N["cl_g09_s_reached_eps03"] < N["cl_g1_s_reached_eps03"]           # "γ 小时（ε=0.3）能到终点的 seed 更少"
+assert N["rw_mc_best"] == N["rw_mc_0.02"] and N["rw_mc_0.04"] == max(N[f"rw_mc_{a}"] for a in F.RW_MC_ALPHAS)  # "MC 折中的 0.02 最低、0.04 停得最高"
 
 
 def T(text):
@@ -313,7 +314,9 @@ page.section(
     把两个滑块各自拖到最好的位置，TD 最低能到 @td_best@，MC 最低 @mc_best@：**在这个问题上，不管 MC 的步长怎么选，都追不上 TD**。
     """),
     try_it("把 TD 的步长从 0.05 拖到 0.15：一开始下降更快，但后期误差停在更高的位置、不再下降——"
-           "常数步长让估计一直跟着最近几个 episode 的噪声晃动，步长越大晃得越厉害。MC 的步长从 0.01 拖到 0.04 也是同样的现象。"),
+           "常数步长让估计一直跟着最近几个 episode 的噪声晃动，步长越大晃得越厉害。"
+           "MC 的步长从 0.01 拖到 0.04 也有同样的取舍：α=0.01 时 100 个 episode 还没降完，α=0.04 降得最快、后期却停得最高，"
+           "所以第 100 个 episode 时折中的 0.02 最低。"),
     caution("TD 的曲线后期为什么会微微上翘？", T("仔细看 $\\alpha = 0.15$ 的 TD 曲线：误差在第 @td15_arg@ 个 episode 降到最低的 @td15_min@，到第 100 个 episode 又回升到 @td15_end@。"
             "这不是 bug：一开始所有估计都等于 0.5，没有噪声，误差全是初值偏差；之后偏差很快减小，"
             "而常数步长带来的抖动却从 0 慢慢涨到一个稳定水平（$\\alpha$ 越大，抖动越大）。偏差降得快、抖动涨得慢，两者叠加就出现了“先降到谷底、再回升一点”。要让误差趋于 0，需要让步长逐渐减小（满足 $\\sum \\alpha_t = \\infty$、$\\sum \\alpha_t^2 < \\infty$）。")),
@@ -390,7 +393,8 @@ page.section(
         ("SARSA", "目标 $r + \\gamma Q(s', a')$，$a' \\sim \\pi$\n\n同策略，学 $q_{\\pi_\\varepsilon}$；目标有抽样噪声"),
         ("Q-learning", "目标 $r + \\gamma \\max_{a'} Q(s', a')$\n\n离策略，学 $q_*$；对最大值有偏差（第 10 步）"),
         ("Expected SARSA", "目标 $r + \\gamma \\sum_{a'} \\pi(a'|s') Q(s', a')$\n\n同策略或离策略皆可；方差最小"),
-        ("三者共同点", "都只用一步经验、都自举、都不需要模型；表格情形下满足一定条件（每个 (s,a) 无限次访问、步长递减）时都收敛"),
+        ("三者共同点", "都只用一步经验、都自举、都不需要模型。表格情形下，只要每个 (s,a) 被无限次访问、步长按 $\\sum \\alpha_t = \\infty$、$\\sum \\alpha_t^2 < \\infty$ 递减，Q-learning 收敛到 $q_*$；"
+                  "固定 ε 时 SARSA 和 Expected SARSA 学的是 ε-贪心策略自己的价值，要收敛到 $q_*$ 还需要让 ε 逐渐减到 0"),
     ]),
     T(r"""
     ### 第 9 步：悬崖边为什么会分出两条路
@@ -409,10 +413,10 @@ page.section(
 
     | | SARSA | Q-learning |
     |---|---|---|
-    | 贪心路径长度（中位数） | @s_plen@ 步 | @q_plen@ 步 |
-    | 贴着悬崖走的 seed 数 | @s_hug@ / @s_reached@ | @q_hug@ / @nseeds@ |
+    | 贪心路径长度（能到终点的 seed 取中位数） | @s_plen@ 步 | @q_plen@ 步 |
+    | 贴着悬崖走的 seed 数 / 贪心路径能到终点的 seed 数 | @s_hug@ / @s_reached@ | @q_hug@ / @q_reached@ |
     | 训练中最后 100 个 episode 的平均回报 | @s_last@ | @q_last@ |
-    | 训练中平均每个 episode 掉崖次数 | @s_falls@ | @q_falls@ |
+    | 训练中最后 100 个 episode 平均每个 episode 掉崖次数 | @s_falls@ | @q_falls@ |
 
     Q-learning **学到的策略更好**（$-13$ 比 $-@s_plen@$），但**训练时的表现更差**（@q_last@ 比 @s_last@）。
     这两句话并不矛盾：前者评价的是“不再探索时”的贪心策略，后者评价的是“正在探索时”的实际行为。
@@ -457,10 +461,10 @@ page.section(
                               "α = 0.1，ε = 0.1，γ = 1。"),
     T("""
     B 有 10 个动作时，Q-learning 在早期有高达 @mb_q_peak@% 的 episode 选择了向左：$\\max$ 让它误以为 B 很值钱。
-    300 个 episode 后它仍有 @mb_q_last@% 的时候向左，而 Double Q-learning 是 @mb_d_last@%，很快就接近最优的 5%。
+    到了最后 50 个 episode（第 251–300 个），它仍有 @mb_q_last@% 的时候向左，而 Double Q-learning 是 @mb_d_last@%，很快就接近最优的 5%。
     """),
-    try_it(T("把“状态 B 的动作数”从 1 拖到 50：只有 1 个动作时没有“挑最大”这回事，Q-learning 的峰值只有 @mb_q1_peak@%；"
-             "50 个动作时峰值达到 @mb_q50_peak@%，300 个 episode 后仍有 @mb_q50_last@% 的时候向左。动作越多，被噪声骗的机会越多。Double Q 的曲线几乎不受影响。")),
+    try_it(T("把“状态 B 的动作数”从 1 拖到 50：只有 1 个动作时没有“挑最大”这回事，Q-learning 的峰值只有 @mb_q1_peak@%（就是一开始两边打平、随机二选一的那几个 episode），最后 50 个 episode 降到 @mb_q1_last@%；"
+             "50 个动作时峰值达到 @mb_q50_peak@%，最后 50 个 episode 里仍有 @mb_q50_last@% 的时候向左。动作越多，被噪声骗的机会越多。Double Q 的曲线几乎不受影响。")),
 )
 
 # ===========================================================================
@@ -582,11 +586,12 @@ page.section(
     """),
     pp.Figure(FIG_CLIFF, wide=True,
               caption=f"上：训练中每个 episode 的回报（含 ε 探索），{F.N_SEEDS} 个 seed，实线是均值，色带是最小~最大范围；"
-                      "先做 10 个 episode 的滑动平均，纵轴截在 −150 以上（早期的 episode 回报可以低到几千）。"
+                      "先做 10 个 episode 的滑动平均，纵轴截在 −250 以上（早期的 episode 回报可以低到几千；"
+                      "α、ε 都大（尤其 γ=0.9）的少数组合里，SARSA 后期的曲线也会低于 −250，数值看指标栏）。"
                       "黄色虚线是最短路的回报 −13。下：学到的贪心路径（argmax Q），两条线上下错开一点以免重叠。"),
     try_it(T("""
     1. **默认参数**（α=0.5、ε=0.1、γ=1）：SARSA（青色）的路往上绕，Q-learning（红色）紧贴悬崖。但上图里青线在红线上方：
-       Q-learning 训练时平均每个 episode 掉崖 @q_falls@ 次，SARSA 只有 @s_falls@ 次。
+       训练的最后 100 个 episode 里，Q-learning 平均每个 episode 掉崖 @q_falls@ 次，SARSA 只有 @s_falls@ 次。
     2. **把 ε 拖到 0**：两条曲线几乎重合，两条路都变成 13 步最短路（中位数 SARSA @eps0_s@ 步、Q-learning @eps0_q@ 步）。
        不探索时，SARSA 的“下一步动作”就是贪心动作，式 (5) 和式 (6) 完全一样。
        （ε=0 也能学会，是因为 Q 初值 0 比所有真实回报都高，没试过的动作看起来总是最好的，这叫**乐观初值**。）
@@ -646,7 +651,7 @@ page.section(
     α=0.1 时 @s_r01@/@nseeds@，α=0.3 时 @s_r03@/@nseeds@，α=0.9 时只有 @s_r09@/@nseeds@；而 Q-learning 在这些设置下全部 @q_rmin@/@nseeds@ 个都能到。
     没走到的那些，打开 Q 表一看，贪心策略**对着墙原地不动，或者在两到四个格子之间来回打转**（多半发生在地图左侧几列），永远走不出去。
 
-    原因有两层。第一，SARSA 的目标里含有抽样的 $a'$，α 越大，Q 表被这种噪声搅得越乱（α=0.1 时没到的 seed 则是另一回事：步长太小，500 个 episode 还没学完，Expected SARSA 在 α=0.1 时也只有 @e_r01@/@nseeds@ 个能到），顶部几个格子里“向右”和“向上/向左”的 Q 值差别本来就小，很容易被噪声颠倒。
+    原因有两层。第一，SARSA 的目标里含有抽样的 $a'$，α 越大，Q 表被这种噪声搅得越乱（α=0.1 时没到的 seed 则是另一回事：步长太小，500 个 episode 还没学完，Expected SARSA 在 α=0.1 时也只有 @e_r01@/@nseeds@ 个能到），离终点较远的那些格子里，“朝终点走”和“撞墙/往回走”的 Q 值差别本来就小，很容易被噪声颠倒。
     第二，训练时有 ε 探索兜底，偶尔随机一步就离开了这个格子，所以这个错误的 Q 值从来没有被充分纠正；评估时关掉探索，错误就暴露了。
 
     γ 小时情况更糟：γ=0.9 时，“永远原地打转”的价值是 $-1/(1-\\gamma) = -10$，而从左上角沿顶行走 14 步回家的价值是
@@ -658,7 +663,7 @@ page.section(
             "可能得出“SARSA 学不会悬崖”或者“SARSA 一定能学会”两种相反的结论。表格方法很便宜，至少跑 10 个 seed。"),
     pp.Callout("note", "最大化偏差什么时候要紧", "第 3 节第 10 步的实验说明：当某个状态有**很多动作**、**奖励噪声大**时，Q-learning 会被 max 骗。"
                "悬崖环境是确定性的，没有奖励噪声，Double Q 在这里的主要代价是起步慢（每张表的更新减半）。"
-               "另外，默认参数下它的贪心路径中位数是 " + V["d_plen"] + " 步、并不贴崖：500 个 episode 内它还没有收敛到 $q_*$（$q_*$ 的贪心路径是 13 步）。原因是贴崖那一行的状态只在探索时偶尔被访问，早期掉崖留下的悲观估计要靠“另一张表”来纠正，而每张表只拿到一半的更新，纠正得很慢（我们实测：训练到 15000 个 episode 时，6 个 seed 的贪心路径仍全部绕远路（15 或 17 步）；训练到 60000 个 episode，3 个 seed 中也只有 2 个变成贴崖的 13 步）。"
+               "另外，默认参数下它的贪心路径中位数是 " + V["d_plen"] + " 步、并不贴崖：500 个 episode 内它还没有收敛到 $q_*$（$q_*$ 的贪心路径是 13 步）。原因是贴崖那一行的状态只在探索时偶尔被访问，早期掉崖留下的悲观估计要靠“另一张表”来纠正，而每张表只拿到一半的更新，纠正得很慢（我们实测，用本页的前几个 seed：训练到 15000 个 episode 时，6 个 seed 的贪心路径仍全部绕远路（15 或 17 步）；训练到 60000 个 episode，3 个 seed 中也只有 2 个变成贴崖的 13 步）。"
                "深度 RL 里神经网络的近似误差相当于一种“噪声”，最大化偏差会严重得多，所以第 09 课的 Double DQN 几乎是标配。"),
 )
 

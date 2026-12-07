@@ -31,10 +31,20 @@ def test_lqr_gain_solves_riccati_and_stabilizes():
     K = lqr_gain(P)
     A = np.array([[1.0, P.dt * P.v], [0.0, 1.0]])
     B = np.array([[0.0], [P.dt * P.v / P.wheelbase]])
-    eig = np.linalg.eigvals(A - B @ K[None, :])
+    Acl = A - B @ K[None, :]
+    eig = np.linalg.eigvals(Acl)
     assert np.all(np.abs(eig) < 1.0)
-    # LQR 增益是代价最小的：小幅改动增益后，同一初值的二次代价只会变大
     Q, R = np.diag([P.q_y, P.q_psi]), P.r_u
+    # 用闭环代价矩阵 Pc = Σ_k (Acl^T)^k (Q + K^T R K) Acl^k（不经过 scipy）验证离散 Riccati 方程与增益公式
+    Pc, M = np.zeros((2, 2)), np.eye(2)
+    for _ in range(5000):
+        Pc += M.T @ (Q + R * np.outer(K, K)) @ M
+        M = Acl @ M
+    S = R + float(B.T @ Pc @ B)
+    riccati = Q + A.T @ Pc @ A - (A.T @ Pc @ B) @ (B.T @ Pc @ A) / S
+    assert np.allclose(riccati, Pc, rtol=1e-6, atol=1e-8)
+    assert np.allclose(K, (B.T @ Pc @ A).ravel() / S, rtol=1e-6)
+    # LQR 增益是代价最小的：小幅改动增益后，同一初值的二次代价只会变大
 
     def cost(Kx):
         x, c = np.array([0.5, 0.05]), 0.0

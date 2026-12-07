@@ -238,6 +238,11 @@ def test_baird_sampled_update_is_unbiased():
     inc = (rho * delta)[:, None] * X[s]
     se = inc.std(0) / np.sqrt(n)
     assert np.all(np.abs(inc.mean(0) - expected) < 4 * se + 1e-9)
+    # 再用实现本身 baird_sampled 核对：从 w0 出发走 1 步（起点均匀随机），alpha = 1 时增量就是 ρδx
+    incs = np.array([np.diff(fa.baird_sampled("linear", "off", gamma, "td", seed, n_steps=1, alpha=1.0), axis=0)[0]
+                     for seed in range(20000)])
+    se2 = incs.std(0) / np.sqrt(len(incs))
+    assert np.all(np.abs(incs.mean(0) - expected) < 4 * se2 + 1e-9)
 
 
 def test_baird_sampled_offpolicy_diverges():

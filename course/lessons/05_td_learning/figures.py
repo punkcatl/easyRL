@@ -159,7 +159,7 @@ def backup_svg_prediction():
     parts.append(_svg_text(cx, 247, "⋮", 16))
     parts.append(_svg_state(cx, 280, term=True))
     parts.append(_svg_text(cx, 312, "一直采样到终点", 12, color="#3A4554"))
-    parts.append(_svg_text(cx, 329, "目标：G_t", 12, color="#3A4554"))
+    parts.append(_svg_text(cx, 329, "目标：Gₜ", 12, color="#3A4554"))
     # TD(0)：只看一步
     cx = 330
     parts.append(_svg_text(cx, 20, "时序差分 TD(0)", 14, "bold"))
@@ -191,7 +191,7 @@ def backup_svg_prediction():
               + _svg_action(170, 355) + _svg_text(220, 360, "动作 a", 12)
               + _svg_line(270, 355, 300, 355, True) + _svg_text(370, 360, "实际采样的一条路", 12))
     body = "".join(parts) + legend
-    return (f'<div class="rl-svg" style="max-width:680px;margin:0.5em auto;background:var(--plot-bg);border-radius:8px;padding:8px 4px;">'
+    return (f'<div class="rl-svg" style="max-width:680px;margin:0.5em 0;background:var(--plot-bg);border-radius:8px;padding:8px 4px;">'
             f'<svg viewBox="0 0 680 375" width="100%" role="img" aria-label="MC、TD、DP 的回溯图">{body}</svg></div>')
 
 
@@ -228,7 +228,7 @@ def backup_svg_control():
     for cx, _ in titles:                                   # 状态圆最后画，盖住穿过它的连线
         parts.append(_svg_state(cx, 80))
     body = "".join(parts)
-    return (f'<div class="rl-svg" style="max-width:680px;margin:0.5em auto;background:var(--plot-bg);border-radius:8px;padding:8px 4px;">'
+    return (f'<div class="rl-svg" style="max-width:680px;margin:0.5em 0;background:var(--plot-bg);border-radius:8px;padding:8px 4px;">'
             f'<svg viewBox="0 0 680 185" width="100%" role="img" aria-label="SARSA、Q-learning、Expected SARSA 的回溯图">'
             f'{body}</svg></div>')
 
@@ -435,8 +435,8 @@ def fig_cliff():
 
         metrics["SARSA 后 100 回合平均回报"] = ss["R"][:, -100:].mean()
         metrics["Q-learning 后 100 回合平均回报"] = sq["R"][:, -100:].mean()
-        metrics["SARSA 每回合掉崖"] = f"{ss['falls'][:, -100:].mean():.2f} 次"
-        metrics["Q-learning 每回合掉崖"] = f"{sq['falls'][:, -100:].mean():.2f} 次"
+        metrics["SARSA 后 100 回合每回合掉崖"] = f"{ss['falls'][:, -100:].mean():.2f} 次"
+        metrics["Q-learning 后 100 回合每回合掉崖"] = f"{sq['falls'][:, -100:].mean():.2f} 次"
         metrics["SARSA 贪心路径（中位数）"] = plen_text(ss)
         metrics["Q-learning 贪心路径（中位数）"] = plen_text(sq)
         metrics["路径图所用 seed：SARSA / Q"] = f"第 {ks + 1} / 第 {kq + 1} 个"
@@ -451,7 +451,7 @@ def fig_cliff():
     ], compute, metric_formats={"SARSA 后 100 回合平均回报": "{:.1f}", "Q-learning 后 100 回合平均回报": "{:.1f}"})
 
     f1 = pp.make_figure("训练中每个 episode 的回报（10 回合滑动平均）", "episode",
-                        "每 episode 回报（含探索）", height=330, y_range=(-150, 0))
+                        "每 episode 回报（含探索）", height=330, y_range=(-250, 0))
     for m in GRID_METHODS:
         line, band = pp.add_band(f1, grid.source(m), color=MCOLOR[m], legend_label=td.METHOD_NAMES[m])
         line.js_on_change("visible", CustomJS(args=dict(b=band), code="b.visible = cb_obj.visible;"))
@@ -495,7 +495,7 @@ def fig_cliff():
 def fig_alpha_sweep():
     figs = []
     for which, title in (("interim", "前 100 个 episode 的平均回报"), ("asym", "第 401–500 个 episode 的平均回报")):
-        f = pp.make_figure(title, "步长 α", "平均每 episode 回报", height=300, y_range=(-160, 0))
+        f = pp.make_figure(title, "步长 α", "平均每 episode 回报", height=300, y_range=(-190, 0))
         for m in METHODS:
             runs = []
             for a in SWEEP_ALPHAS:

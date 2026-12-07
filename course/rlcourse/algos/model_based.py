@@ -214,7 +214,11 @@ SNAP_AT = 20
 # snippet-begin: run-changing
 def run_changing_maze(maze: str, n_planning: int, kappa: float, seed: int, alpha: float = 0.1,
                       gamma: float = 0.95, eps: float = 0.1) -> np.ndarray:
-    """例 8.2 / 8.3：迷宫在某一时刻改变，返回每个真实时间步的累计奖励（长度 = 总步数）。"""
+    """例 8.2 / 8.3：迷宫在某一时刻改变，返回每个真实时间步的累计奖励（长度 = 总步数）。
+
+    阻塞迷宫变化时，智能体可能正站在新砌的墙里（原缺口那一格）：这时把它送回起点，
+    否则墙格在 GridWorld 里是"自环 + 终止"，会产生一条假的终止经验并被记进模型。
+    """
     before, after, t_change, total = MAZES[maze]
     env_a, env_b = TabularMaze(before), TabularMaze(after)
     agent = DynaQ(env_a.n_states, alpha=alpha, gamma=gamma, eps=eps, n_planning=n_planning,
@@ -223,6 +227,8 @@ def run_changing_maze(maze: str, n_planning: int, kappa: float, seed: int, alpha
     s, total_r = env_a.start, 0.0
     for t in range(total):
         env = env_a if t < t_change else env_b
+        if t == t_change and env_b.grid.wall[s]:
+            s = env_b.start
         a = agent.act(s)
         s2, r, done = env.step(s, a)
         agent.observe(s, a, r, s2, done)

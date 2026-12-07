@@ -42,6 +42,18 @@ def test_min_safe_ttc_is_exact_stopping_condition():
     dist = closing * t_r + closing ** 2 / (2 * a_b)
     assert gap == pytest.approx(dist)
 
+    # 独立的数值仿真：前车匀速，自车先匀速 t_r 秒再以 a_b 制动，直到相对速度为 0
+    def min_gap(g0, dt=1e-4):
+        g, dv, t = g0, closing, 0.0
+        while dv > 0:
+            g -= dv * dt
+            if t >= t_r:
+                dv -= a_b * dt
+            t += dt
+        return g
+    assert abs(min_gap(gap)) < 0.01                    # 间距 = TTC·Δv 时刚好贴上
+    assert min_gap(0.9 * gap) < -0.5                   # TTC 再小 10% 就会撞
+
 
 # ---------------------------------------------------------------- 换道环境
 def test_meta_actions_are_markov_speed_changes():

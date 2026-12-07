@@ -25,6 +25,15 @@ def _rng(t, scale=1.0, fmt="{:.1f}"):
     return f"{fmt.format(m * scale)}（{fmt.format(lo * scale)}～{fmt.format(hi * scale)}）"
 
 
+def _add_band(fig, source, **kw):
+    """pp.add_band + 两条透明线（lo、hi）：Band 是注解，不参与自动量程，不加的话范围带超出均值线的部分会被裁掉。"""
+    pp.add_band(fig, source, **kw)
+    if isinstance(source, dict):
+        source = ColumnDataSource(data=source)
+    for col in ("lo", "hi"):
+        fig.line("x", col, source=source, line_alpha=0.0)
+
+
 def _rng_pct(t):
     m, lo, hi = t
     return f"{m * 100:.0f}%（{lo * 100:.0f}～{hi * 100:.0f}%）"
@@ -153,7 +162,7 @@ now.data = {x: nx, y: ny};
                         y_range=(-3, 103))
     pp.add_band(fc, grid.source("col"), color=C["danger"], legend_label="3 个 seed 均值（带：最小~最大）")
     fs = pp.make_figure("训练中：贪心策略的平均车速", "环境步数", "m/s", height=230)
-    pp.add_band(fs, grid.source("spd"), color=C["primary"])
+    _add_band(fs, grid.source("spd"), color=C["primary"])
     return column(grid.controls(ncols=2), fb, player, fv, row(fc, fs, sizing_mode="stretch_width"),
                   sizing_mode="stretch_width")
 
@@ -236,11 +245,13 @@ def fig_hybrid():
     fa.line("t", "a", source=tr, color=C["primary"], line_width=1.8)
     fc = pp.make_figure("学习曲线（名义环境，5 个场景；回报低于 −200 的截在 −200）", "环境步数", "评估回报",
                         height=260)
-    pp.add_band(fc, grid.source("curve"), color=C["primary"], legend_label="3 个 seed 均值（带：最小~最大）")
+    _add_band(fc, grid.source("curve"), color=C["primary"], legend_label="3 个 seed 均值（带：最小~最大）")
     ref = E.car_curve_ref("舒适型 MPC（RL 的底座）")    # 同一批 5 个场景上的舒适型 MPC
     fc.add_layout(Span(location=ref, dimension="width", line_color=C["muted"], line_dash="dashed", line_width=2))
-    fc.add_layout(Label(x=steps[-1], y=ref, text="舒适型 MPC（同一批场景）", text_font_size="11px",
-                        text_color="#6C7787", text_align="right", y_offset=-16))
+    # Span 不参与自动量程：选 ACC / 调好的 MPC（回报约 −7）时纵轴只围着那条水平线，参照线会跑出画面；加一条透明线把它纳入量程
+    fc.line([steps[0], steps[-1]], [ref, ref], line_alpha=0.0)
+    fc.add_layout(Label(x=steps[0], y=ref, text="舒适型 MPC（同一批场景）", text_font_size="11px",
+                        text_color="#6C7787", text_align="left", y_offset=4))
     fc.legend.location = "bottom_right"
     return column(grid.controls(ncols=2), row(fg, fa, sizing_mode="stretch_width"), fc,
                   sizing_mode="stretch_width")
@@ -301,7 +312,9 @@ def fig_highway():
             rows["env"].append(e)
     src = ColumnDataSource(rows)
     cmap = factor_cmap("x", palette=[C["primary"], C["accent"]], factors=envs, start=1, end=2)
-    f1 = pp.make_figure("碰撞率", "", "%", height=320, x_range=FactorRange(*x))
+    c_top = max(max(rows["chi"]), max(rows["c"]))            # Whisker 不参与自动量程，手动包含范围上端
+    f1 = pp.make_figure("碰撞率", "", "%", height=320, x_range=FactorRange(*x),
+                        y_range=(0, max(5.0, 1.12 * c_top)))
     f1.vbar(x="x", top="c", width=0.85, source=src, fill_color=cmap, line_color=None)
     f1.add_layout(Whisker(base="x", lower="clo", upper="chi", source=src, line_color="#3A4554"))
     f2 = pp.make_figure("平均车速", "", "m/s", height=320, x_range=FactorRange(*x), y_range=(15, 30))

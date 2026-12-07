@@ -41,7 +41,7 @@ def test_gae_lambda1_is_mc_return_minus_v():
 
 @pytest.mark.parametrize("lam", [0.0, 0.3, 0.8, 0.95, 1.0])
 def test_gae_equals_weighted_nstep(lam):
-    """GAE(λ) = Σ_n (1−λ)λ^{n−1} A^(n)，rollout 末尾不够的权重全部给最长的那个（原理第 6 步）。"""
+    """GAE(λ) = Σ_n (1−λ)λ^{n−1} A^(n)，rollout 末尾不够的权重全部给最长的那个（原理第 8 步）。"""
     gamma, T = 0.9, 10
     r, v, nv = _random_traj(T, seed=1, gamma=gamma)
     z = np.zeros(T, bool)
@@ -118,9 +118,19 @@ def test_expected_deltas_match_sampling():
     gamma = 0.9
     V, _ = chain.exact(gamma)
     Vh = critic_with_error(V, 0.3, seed=2)
-    md = expected_deltas(chain, gamma, Vh, 2, 0, 30)
-    est0 = sampled_gae(chain, gamma, Vh, 2, 0, 0.0, M=20000, H=30, seed=5)   # λ=0 只含 δ_0
-    assert abs(est0.mean() - md[0]) < 4 * est0.std() / np.sqrt(len(est0))
+    H = 60
+    md = expected_deltas(chain, gamma, Vh, 2, 0, H)
+    # λ=0 只含 δ_0；λ=0.8、1 把后面的 E[δ_k]（k ≥ 1，状态分布递推）也加权进来
+    for lam, seed in ((0.0, 5), (0.8, 6), (1.0, 7)):
+        est = sampled_gae(chain, gamma, Vh, 2, 0, lam, M=20000, H=H, seed=seed)
+        exact = md @ ((gamma * lam) ** np.arange(H))
+        assert abs(est.mean() - exact) < 4 * est.std() / np.sqrt(len(est)), (lam, est.mean(), exact)
+    # 逐项：E[δ_k] 与采样的 δ_k 均值一致（检验递推的每一步，不只是第 0 步）
+    Vf = np.append(Vh, 0.0)
+    states, rewards, alive = chain.sample(2, 0, 20000, H, np.random.default_rng(8))
+    delta = np.where(alive, rewards + gamma * Vf[states[:, 1:]] - Vf[states[:, :-1]], 0.0)
+    se = delta.std(0) / np.sqrt(len(delta)) + 1e-12
+    assert np.all(np.abs(delta.mean(0)[:20] - md[:20]) < 4.5 * se[:20])
 
 
 def test_gae_lambda1_unbiased_statistically():
@@ -188,15 +198,17 @@ def test_a2c_loss_values_and_gradient():
     assert np.isclose(info["v"], float(vl), atol=1e-6)
     assert np.isclose(info["entropy"], float(ent), atol=1e-6)
     assert np.isclose(float(loss), float(pg + 0.5 * vl - 0.01 * ent), atol=1e-6)
-    # 演员梯度 = −mean(Â ∇log π)：只看 pg 项（vf=ent=0），与手算的梯度比较
+    # 演员梯度 = −mean(Â ∇log π)：只看 pg 项（vf=ent=0）。对 softmax 的 logits，∂log π(a)/∂logits = onehot(a) − π，
+    # 所以对演员最后一层偏置的梯度应是 −mean(Â · (onehot − π))（手算，不经 autograd）
     net.zero_grad()
     a2c_loss(net, obs, act, adv, ret, 0.0, 0.0)[0].backward()
-    g_auto = [p.grad.clone() for p in net.actor.parameters()]
-    net.zero_grad()
-    logp2 = torch.log_softmax(net.actor(obs), -1)[torch.arange(5), act]
-    grads = torch.autograd.grad(-(logp2 * adv).sum() / 5, list(net.actor.parameters()))
-    for ga, gm in zip(g_auto, grads):
-        assert torch.allclose(ga, gm, atol=1e-6)
+    with torch.no_grad():
+        probs = torch.softmax(net.actor(obs), -1)
+        onehot = torch.nn.functional.one_hot(act, 2).float()
+        g_bias = -(adv[:, None] * (onehot - probs)).mean(0)
+    last_bias = list(net.actor.parameters())[-1]
+    assert last_bias.shape == (2,)
+    assert torch.allclose(last_bias.grad, g_bias, atol=1e-6)
     # 演员损失不应给评论家梯度
     assert all(p.grad is None or float(p.grad.abs().sum()) == 0 for p in net.critic.parameters())
 
@@ -204,15 +216,22 @@ def test_a2c_loss_values_and_gradient():
 def test_vecenv_truncation_gives_true_last_obs():
     import gymnasium as gym
 
+    def env5():
+        return gym.wrappers.TimeLimit(gym.make("CartPole-v1").unwrapped, max_episode_steps=5)
+
     venv = VecEnv("CartPole-v1", 2, seed=0)
-    venv.envs = [gym.wrappers.TimeLimit(gym.make("CartPole-v1").unwrapped, max_episode_steps=5) for _ in range(2)]
-    for i, e in enumerate(venv.envs):
+    venv.envs = [env5() for _ in range(2)]
+    refs = [env5() for _ in range(2)]                # 参照：同样种子、同样动作，但不自动重置
+    for i, (e, ref) in enumerate(zip(venv.envs, refs)):
         venv.obs[i] = e.reset(seed=i)[0]
+        ref.reset(seed=i)
     for t in range(5):
-        prev = venv.obs.copy()
-        nxt, rew, term, trunc = venv.step(np.zeros(2, int) + (t % 2))
+        acts = np.zeros(2, int) + (t % 2)
+        nxt, rew, term, trunc = venv.step(acts)
+        last = np.stack([ref.step(int(a))[0] for ref, a in zip(refs, acts)])
+        assert np.allclose(nxt, last)                # 每一步的 next_obs 都是真实下一观测
     assert trunc.all() and not term.any()
-    assert not np.allclose(nxt, venv.obs)            # next_obs 是真实最后观测，venv.obs 已重置
+    assert not np.allclose(nxt, venv.obs)            # 截断那一步 next_obs 是最后观测，venv.obs 已重置
     assert np.all(np.abs(venv.obs) <= 0.05 + 1e-6)   # CartPole 初始观测在 ±0.05 内
     assert len(venv.finished) == 2 and venv.finished[0][2] == 5
 

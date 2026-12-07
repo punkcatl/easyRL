@@ -827,6 +827,10 @@ def add_band(fig, source, color: Optional[str] = None, legend_label: Optional[st
     fig.add_layout(band)
     kw = {"legend_label": legend_label} if legend_label else {}
     line = fig.line(x, mean, source=source, color=color, line_width=line_width, line_dash=line_dash, **kw)
+    # Band 是注解，不参与 DataRange1d 的自动量程：只有均值线时，范围带超出均值线的部分会被裁掉
+    # （例如某个 seed 远差于均值）。加两条透明的 lo / hi 线，让自动量程把整条范围带包含进来。
+    for col in (lo, hi):
+        fig.line(x, col, source=source, line_alpha=0.0)
     return line, band
 
 

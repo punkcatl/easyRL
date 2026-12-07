@@ -141,7 +141,8 @@ def test_physics_model_exact_when_lead_constant():
         obs = o2
 
 
-def test_ensemble_shapes_and_bootstrap_diversity():
+def test_ensemble_shapes_member_diversity_and_numpy_matches_torch():
+    """形状正确；不同成员的初始化不同（预测不同）；numpy 推理与 torch 前向一致。"""
     m = P.EnsembleModel(n_members=3, hidden=(16, 16), seed=0)
     x = np.random.default_rng(0).standard_normal((7, 4))
     out = m.predict(x, np.ones(7))
@@ -208,15 +209,15 @@ def test_rollout_stops_reward_after_collision():
     assert -200 < float(total) < -100
 
 
-def test_physics_mpc_avoids_collision_and_is_close_to_acc():
-    """已知模型的 MPC 在一个短场景里不撞车，且回报不差于 ACC 基线太多（时域 10，小预算）。"""
+def test_physics_mpc_avoids_collision_and_is_not_much_worse_than_acc():
+    """已知模型的 MPC 在一个短场景里不撞车，且代价（−回报）不超过 ACC 基线的 1.2 倍（时域 10，小预算）。"""
     spec = P.CarSpec()
     ctrl = P.MPCController(P.physics_step_fn(spec), P.PlannerConfig(horizon=10, population=60, n_elite=8, iters=3),
                            spec, seed=0)
     ev = P.evaluate_policy(P.mpc_policy(ctrl), (101,), horizon=100)
     acc = P.evaluate_policy(P.acc_policy(CarFollowingEnv()), (101,), horizon=100)
     assert ev["collisions"] == 0
-    assert ev["mean"] > acc["mean"] - 20
+    assert acc["mean"] < 0 and ev["mean"] > 1.2 * acc["mean"]     # 回报为负：代价不超过 ACC 的 1.2 倍
 
 
 def test_physics_open_loop_error_is_quadratic_when_lead_accelerates():

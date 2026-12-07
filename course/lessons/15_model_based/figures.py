@@ -66,7 +66,8 @@ def change_job(maze, kappa, n):
     def run():
         return np.array([M.run_changing_maze(maze, n, kappa, s, alpha=CHANGE_ALPHA) for s in CHANGE_SEEDS],
                         dtype=np.float32)
-    return cached(SLUG, "change", run, version=1, maze=maze, kappa=kappa, n=n, seeds=CHANGE_SEEDS,
+    # version=2：阻塞迷宫变化时站在新墙里的智能体送回起点（之前会产生一条假的终止经验）
+    return cached(SLUG, "change", run, version=2, maze=maze, kappa=kappa, n=n, seeds=CHANGE_SEEDS,
                   alpha=CHANGE_ALPHA)
 
 
@@ -323,6 +324,16 @@ def curve_stats():
 ARROWS = "↑→↓←"
 
 
+def _add_band(fig, source, **kw):
+    """pp.add_band + 两条透明线（lo、hi）：Band 是注解，不参与自动量程；不加的话，
+    范围带超出所有均值线的部分会被裁掉（例如 SAC 第一次评估时最差 seed 的代价、300 条数据时的开环误差上沿）。"""
+    pp.add_band(fig, source, **kw)
+    if isinstance(source, dict):
+        source = ColumnDataSource(data=source)
+    for c in ("lo", "hi"):
+        fig.line("x", c, source=source, line_alpha=0.0)
+
+
 def _maze_cells(layout, values=None, show_arrows=True):
     """迷宫格子 → 列字典（x、y、颜色、文字、箭头）。values：每格 max Q（None 则只画墙/起终点）。"""
     env = M.TabularMaze(layout)
@@ -419,7 +430,7 @@ def fig_changing():
         t = np.arange(1, total + 1)
         s = st[(maze, kappa, n)]
         return {"curve": pp.band_data(t[sub], c[:, sub]),
-                "change": {"x": [t_change, t_change], "y": [0, 400]},
+                "change": {"x": [t_change, t_change], "y": [0, float(c.max())]},
                 "before": _maze_cells(before), "after": _maze_cells(after),
                 "metrics": {"变化前累计奖励": f"{s['before']:.0f}", "变化后新增奖励": f"{s['after']:.0f}",
                             "变化前最短路径": f"{M.TabularMaze(before).shortest_path()} 步",
@@ -470,8 +481,8 @@ def fig_model_error():
     f1 = pp.make_figure("开环预测的车距误差随预测步数增长", "预测时长（s）", "|车距误差|（m）", height=300)
     f1.line(ks * 0.1, phys, color=pp.COLORS["muted"], line_dash="dashed", line_width=2,
             legend_label="物理模型（前车匀速假设）")
-    pp.add_band(f1, grid.source("err"), legend_label="学到的模型：集成均值预测的误差")
-    pp.add_band(f1, grid.source("spread"), color=pp.COLORS["accent"], legend_label="成员之间的分歧（标准差）",
+    _add_band(f1, grid.source("err"), legend_label="学到的模型：集成均值预测的误差")
+    _add_band(f1, grid.source("spread"), color=pp.COLORS["accent"], legend_label="成员之间的分歧（标准差）",
                 line_dash="dotdash")
     f1.legend.location = "top_left"
     f2 = pp.make_figure("一个例子：按同一串动作开环推演 4 s", "时间（s）", "车距（m）", height=300)
@@ -557,9 +568,9 @@ def fig_sample_efficiency():
     c = curve_stats()
     f = pp.make_figure("评估代价 vs 用掉的真实环境步数（2 个固定评估场景，各 30 s）", "真实环境步数（对数坐标）",
                        "评估代价 = −回报（对数坐标，越低越好）", height=380, x_axis_type="log", y_axis_type="log")
-    pp.add_band(f, pp.band_data(c["sc_steps"], -c["sc_eval"]), color=pp.COLORS["danger"],
+    _add_band(f, pp.band_data(c["sc_steps"], -c["sc_eval"]), color=pp.COLORS["danger"],
                 legend_label="SAC（无模型）")
-    pp.add_band(f, pp.band_data(c["mb_steps"], -c["mb_eval"]), color=pp.COLORS["primary"],
+    _add_band(f, pp.band_data(c["mb_steps"], -c["mb_eval"]), color=pp.COLORS["primary"],
                 legend_label="学模型 + CEM-MPC（K = 5）")
     f.scatter(c["mb_steps"], -c["mb_eval"].mean(0), color=pp.COLORS["primary"], size=6)
     xr = [200, c["sc_steps"][-1] * 1.2]

@@ -233,7 +233,7 @@ def fig_rollout():
     f.scatter(tx + 0.5, N - 1 - ty, marker="x", size=13, line_width=3, color=pp.COLORS["danger"],
               legend_label="这一步后杆倒了：终止，A 的递推在此切断")
     f.scatter([T - 0.4] * N, list(range(N)), marker="triangle", angle=-np.pi / 2, size=11,
-              color=pp.COLORS["accent"], legend_label="rollout 末尾：用 V(s_{t+1}) 自举")
+              color=pp.COLORS["accent"], legend_label="rollout 末尾：用 V(s_T) 自举")
     f.yaxis.ticker = list(range(N))
     f.yaxis.major_label_overrides = {N - 1 - i: f"环境 {i + 1}" for i in range(N)}
     f.legend.location = "top_right"

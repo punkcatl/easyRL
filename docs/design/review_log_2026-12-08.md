@@ -16,6 +16,7 @@ Extra review rounds after the follow-up round, hunting obvious bugs only: math t
 | 10 | AMP action scaling | `robots/g1_cfg.py` | OK: 1.4 × max(\|q_low\|, \|q_high\|) from hard XML limits, zero-centered; asserts every joint is limited |
 | 11 | Docs vs. evaluation files | `g1_supermimic/docs/results.md`, `g1_amp/docs/results.md` | OK: S3 (0.823 at 15 h, 0.882 final), S4 best 0.365, all six S5 frame-0 values, and the AMP E3 table at iteration 2400 match the eval JSON files |
 | 12 | SuperMimic PPO-Sim baseline | `baselines/ppo_sim.py` (`gae`, `update`) | OK: matches rsl-rl PPO (time-out bootstrap folded into the reward, GAE cut at dones, diagonal-Gaussian KL, adaptive LR ×/÷1.5 at 2× / 0.5× the target KL, clipped value loss, entropy, grad clipping); its earlier handicap was the 1e-5 LR floor, not the implementation |
+| 13 | Entry-point scripts | all 13 `scripts/*` and `motion/convert_lafan` modules of both projects | OK: every `--help` exits 0 after the path refactor; the only traceback is the known harmless `go2_mjlab` entry-point warning (`No module named 'src'`) from another installed project |
 
 ---
 
@@ -37,3 +38,4 @@ Extra review rounds after the follow-up round, hunting obvious bugs only: math t
 | 10 | AMP 动作缩放 | `robots/g1_cfg.py` | 没问题：按 XML 硬限位取 1.4 × max(\|q_low\|, \|q_high\|)，以 0 为中心；断言每个关节都有限位 |
 | 11 | 文档与评估文件 | `g1_supermimic/docs/results.md`、`g1_amp/docs/results.md` | 没问题：S3（15 小时 0.823、最终 0.882）、S4 最高 0.365、S5 六组从第 0 帧开始的评估值、AMP E3 第 2400 轮的表格，都与评估 JSON 一致 |
 | 12 | SuperMimic PPO-Sim 基线 | `baselines/ppo_sim.py`（`gae`、`update`） | 没问题：与 rsl-rl 的 PPO 一致（超时自举并入 reward，GAE 在 done 处截断，对角高斯 KL，KL 超过目标 2 倍或低于一半时学习率除/乘 1.5，截断的价值损失，熵项，梯度裁剪）；之前被低估的原因是 1e-5 的学习率下限，不是实现问题 |
+| 13 | 入口脚本 | 两个项目的全部 13 个 `scripts/*` 和 `motion/convert_lafan` | 没问题：路径重构后每个 `--help` 都以 0 退出；唯一的 traceback 是已知的、来自另一个已安装项目 `go2_mjlab` 的无害入口点警告（`No module named 'src'`） |

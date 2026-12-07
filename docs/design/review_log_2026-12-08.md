@@ -1,0 +1,37 @@
+# Review Log (Night of 2026-12-07 to 2026-12-08)
+
+Extra review rounds after the follow-up round, hunting obvious bugs only: math that disagrees with the paper, shape/frame/sign errors, numbers in docs that disagree with evaluation files, broken scripts. Each entry lists what was read and the outcome.
+
+| # | Area | Files | Outcome |
+|---|------|-------|---------|
+| 1 | SuperMimic evaluation protocol | `scripts/evaluate.py` | OK: play mode keeps the training terminations; normalized return numerator and denominator both dt-scaled; one episode per clip from frame 0 (paper Appendix F) |
+| 2 | SuperMimic imagination | `policy/imagination.py` | OK: reward scored against the pre-step reference (same order as the env), history shift and noise correct, reference holds at clip end |
+| 3 | SuperMimic runner and reset sampler | `runner/runner.py`, `runner/reset_sampler.py` | OK: UTD credit accumulator; G_b bootstraps (0 after a fall, mean after clip end, next bin on time-out); 50/40/10 mixture; never resets on a clip's last frame |
+| 4 | AMP evaluation | `scripts/evaluate.py` | OK; one latent risk found: a missing `action_param` silently defaulted to the old units. Fixed by `resolve_run_settings` (commit "fix(g1_amp): correct early-run configs ...") |
+| 5 | AMP vs. g1_mjlab comparison | `scripts/e4_compare.py` | OK: same metrics, 2 s warm-up excluded for both, g1_mjlab used read-only without DR or pushes |
+| 6 | SuperMimic goal window | `task/observations.py`, `task/motion_library.py` | OK: K = 10 frames, stride 5, clamped to the current clip; 6D rotation from the first two matrix columns; env and imagination share one function |
+| 7 | SuperMimic sim context ξ | `wm/sim_context.py` | OK: each field normalized by its randomization range; COM offset relative to nominal; zeroed ranges in evaluation do not affect the actor |
+| 8 | SuperMimic networks | `policy/networks.py` | OK: matches paper Table A.4 (32-D tanh latent, 2048-1024-512-256 encoder/decoder, 256-128 critic) |
+| 9 | AMP reference state initialization | `tasks/amp_env_cfg.py` (`reset_from_motion`) | OK: env-origin offset on xy, wxyz quaternion, world-frame velocities |
+| 10 | AMP action scaling | `robots/g1_cfg.py` | OK: 1.4 × max(\|q_low\|, \|q_high\|) from hard XML limits, zero-centered; asserts every joint is limited |
+| 11 | Docs vs. evaluation files | `g1_supermimic/docs/results.md`, `g1_amp/docs/results.md` | OK: S3 (0.823 at 15 h, 0.882 final), S4 best 0.365, all six S5 frame-0 values, and the AMP E3 table at iteration 2400 match the eval JSON files |
+
+---
+
+# 审阅日志（2026-12-07 晚至 2026-12-08）
+
+后续修复轮之后追加的审阅，只找明显的 bug：与论文不一致的公式、维度/坐标系/符号错误、文档数字与评估文件不一致、跑不通的脚本。每条记录审阅了什么以及结论。
+
+| # | 范围 | 文件 | 结论 |
+|---|------|------|------|
+| 1 | SuperMimic 评估协议 | `scripts/evaluate.py` | 没问题：play 模式保留训练时的终止条件；归一化回报的分子分母都按 dt 缩放；每段从第 0 帧开始跑一次（论文附录 F） |
+| 2 | SuperMimic 想象推演 | `policy/imagination.py` | 没问题：reward 用推进前的参考帧打分（与环境顺序一致），观测历史的平移和噪声正确，参考帧在片段末尾保持不动 |
+| 3 | SuperMimic 主循环与重置采样器 | `runner/runner.py`、`runner/reset_sampler.py` | 没问题：UTD 累加器；G_b 的自举（摔倒为 0、片段结束取均值、超时取下一箱）；50/40/10 混合；不会在片段最后一帧重置 |
+| 4 | AMP 评估 | `scripts/evaluate.py` | 没问题；发现一个潜在风险：缺少 `action_param` 时会悄悄按旧单位处理。已通过 `resolve_run_settings` 修复（提交 “fix(g1_amp): correct early-run configs ...”） |
+| 5 | AMP 与 g1_mjlab 的对比 | `scripts/e4_compare.py` | 没问题：指标相同，两边都排除前 2 秒，g1_mjlab 只读使用且不加域随机化和推扰 |
+| 6 | SuperMimic 目标窗口 | `task/observations.py`、`task/motion_library.py` | 没问题：K = 10 帧、间隔 5 步，截断在当前片段内；6D 旋转取矩阵前两列；环境与想象推演共用同一函数 |
+| 7 | SuperMimic 仿真上下文 ξ | `wm/sim_context.py` | 没问题：各项按随机化范围归一化；质心偏移相对名义值；评估时范围为 0 不影响 actor |
+| 8 | SuperMimic 网络 | `policy/networks.py` | 没问题：与论文表 A.4 一致（32 维 tanh 隐变量，2048-1024-512-256 编码器/解码器，256-128 critic） |
+| 9 | AMP 参考状态初始化 | `tasks/amp_env_cfg.py`（`reset_from_motion`） | 没问题：水平方向加环境原点偏移，四元数为 wxyz，速度为世界系 |
+| 10 | AMP 动作缩放 | `robots/g1_cfg.py` | 没问题：按 XML 硬限位取 1.4 × max(\|q_low\|, \|q_high\|)，以 0 为中心；断言每个关节都有限位 |
+| 11 | 文档与评估文件 | `g1_supermimic/docs/results.md`、`g1_amp/docs/results.md` | 没问题：S3（15 小时 0.823、最终 0.882）、S4 最高 0.365、S5 六组从第 0 帧开始的评估值、AMP E3 第 2400 轮的表格，都与评估 JSON 一致 |

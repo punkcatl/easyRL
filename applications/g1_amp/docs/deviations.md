@@ -65,6 +65,8 @@ Every difference between the AMP paper (Peng et al., 2021), the authors' current
 | `--agent.w-gp 0` | No gradient penalty | E3a |
 | `--variant mimickit` | MimicKit variant (section 1) | E3b; **partial**, no 10-step discriminator history |
 | `--agent.no-use-replay` | D's policy samples come only from the current iteration (no buffer B) | E3c |
+| `--agent.lr-decay-iters N --agent.lr-final-frac 0.1` | Linear decay of all three step sizes to 0.1× over N iterations (default: constant) | E1-r4; not adopted as default (did not meet the pre-registered stability criterion) |
+| Run settings for re-use | `evaluate` / `play` / `e4_compare` take experiment, variant and action parameterization from `config.json`, then from the checkpoint's `run_args`, else a legacy default with a warning | Early `config.json` files were regenerated from checkpoint `cfg` (originals kept as `config.orig.json`) |
 | Evaluation | Deterministic policy mean, 10 s episodes from RSI states, 256 episodes per checkpoint (512 for final E2 rows) | Survival = fraction of episodes without early termination |
 | Gait statistics | Foot contact of the ankle roll links, debounced (contact or air phases shorter than 60 ms removed) | Raw contact flags flicker for single control steps and inflated stride frequency to 2–3 Hz |
 | E4 vs. g1_mjlab | Straight walking at 0.5 and 1.0 m/s, metrics after a 2 s warm-up; g1_mjlab without DR and pushes, reset-mode events kept | Setups differ: 12 actuated leg joints with held waist/arms vs. 29 actuated joints |
@@ -138,6 +140,8 @@ Every difference between the AMP paper (Peng et al., 2021), the authors' current
 | `--agent.w-gp 0` | 不加梯度惩罚 | E3a |
 | `--variant mimickit` | MimicKit 变体（第 1 节） | E3b；**部分实现**，没有 10 步判别器历史 |
 | `--agent.no-use-replay` | 判别器的策略样本只取自本轮（不用回放池 B） | E3c |
+| `--agent.lr-decay-iters N --agent.lr-final-frac 0.1` | 三个步长在 N 轮内线性衰减到 0.1 倍（默认恒定） | E1-r4；没有设为默认（未达到事先登记的稳定性标准） |
+| 复用 checkpoint 时的运行设置 | `evaluate` / `play` / `e4_compare` 先从 `config.json`、再从 checkpoint 的 `run_args` 读取 experiment、variant 和动作参数化，都没有时使用旧版默认值并打印警告 | 早期的 `config.json` 已按 checkpoint 的 `cfg` 重新生成（原文件保存为 `config.orig.json`） |
 | 评估 | 确定性策略均值，从 RSI 状态开始的 10 秒 episode，每个 checkpoint 256 个 episode（E2 最终几行为 512 个） | 生存比例 = 没有提前终止的 episode 所占比例 |
 | 步态统计 | 双踝 roll 连杆的脚部接触，经过去抖（去掉短于 60 毫秒的接触或离地相） | 原始接触信号会出现单步抖动，曾把步频高估到 2 到 3 Hz |
 | E4 对比 g1_mjlab | 以 0.5 和 1.0 m/s 直线行走，指标只统计 2 秒预热之后；g1_mjlab 不加域随机化和推扰，保留 reset 模式的事件 | 两边设置不同：驱动 12 个腿部关节、锁住腰和手臂，对比驱动全部 29 个关节 |

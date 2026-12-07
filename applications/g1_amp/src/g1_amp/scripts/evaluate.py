@@ -31,7 +31,7 @@ from g1_amp import metrics as M
 from g1_amp.agent.networks import Actor
 from g1_amp.amp.discriminator import Discriminator
 from g1_amp.robots import JOINT_NAMES
-from g1_amp.scripts.common import make_env
+from g1_amp.scripts.common import make_env, resolve_run_settings
 from g1_amp.tasks.amp_env_cfg import FEET_CONTACT_SENSOR
 from g1_amp.tasks.heading import com_velocity_w
 
@@ -145,17 +145,15 @@ def main(args: EvalArgs) -> dict:
     raise SystemExit("CUDA is not available; pass --device cpu")
   torch.manual_seed(args.seed)
   sd = torch.load(args.checkpoint, map_location=args.device, weights_only=False)
-  cfg_file = args.checkpoint.parent / "config.json"
-  run_cfg = json.loads(cfg_file.read_text()) if cfg_file.exists() else {}
-  experiment = args.experiment or run_cfg.get("experiment", "e2")
-  variant = args.variant or run_cfg.get("variant", sd["cfg"].get("variant", "paper"))
-  # Runs logged before E1-r3 have no action_param and used the mjlab parameterization.
-  env, lib = make_env(experiment, variant, args.num_envs, args.device, action_param=run_cfg.get("action_param", "mjlab"))
+  run = resolve_run_settings(args.checkpoint, sd, experiment=args.experiment, variant=args.variant)
+  experiment, variant = run["experiment"], run["variant"]
+  env, lib = make_env(experiment, variant, args.num_envs, args.device, action_param=run["action_param"])
   obs, _ = env.reset()
   actor, disc = load_networks(sd, obs["policy"].shape[1], obs["amp"].shape[1], env.action_manager.total_action_dim, args.device)
   episodes = record_episodes(env, actor)
   result = compute_metrics(episodes, disc, lib.sample_transitions, env.step_dt, env.max_episode_length, args.device)
-  result.update({"checkpoint": str(args.checkpoint), "experiment": experiment, "variant": variant, "iteration": sd.get("iteration")})
+  result.update({"checkpoint": str(args.checkpoint), "experiment": experiment, "variant": variant,
+                 "action_param": run["action_param"], "iteration": sd.get("iteration")})
   out = args.output or args.checkpoint.with_suffix(".eval.json")
   text = json.dumps(_nan_to_none(result), indent=2)
   out.write_text(text)

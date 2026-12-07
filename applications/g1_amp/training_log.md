@@ -326,6 +326,46 @@ Evaluation: the 2400 checkpoint of all three seeds with the 256-episode protocol
 - **Walk-to-run trend is consistent:** in all three seeds the flight fraction rises strictly from the lowest to the highest speed bin (3.8% → 6.5% → 8.4% on average). Stride frequency is highest in the top bin for seeds 0 and 2 but not for seed 3 (1.21 vs. 1.22 Hz in the lowest bin), so stride frequency is the weaker signal.
 - D accuracy on the deterministic policy is low for seeds 0 and 2 (0.03–0.05) and higher for seed 3 (0.24), hence the large spread: seed 3's motion is somewhat less data-like at this checkpoint.
 
+### Fix: config.json of early runs (2026-12-07)
+
+`train.py` used to write `config.json` before `apply_experiment()` overrode experiment-specific agent values, so the `agent` section of early runs showed the pre-override values. Checked every run against its checkpoint `cfg`: **e1_r1, e1_r2, e1_r3 and smoke_e1** recorded `w_G = 0.5, w_S = 0.5, γ = 0.99` while training used `0, 1, 0.95`. All E2/E3 runs were correct apart from list-vs-tuple formatting (e3_mimickit had been fixed by hand). For the four affected runs the `agent` section was regenerated from the checkpoint `cfg`, all top-level fields were kept unchanged, the original is preserved as `config.orig.json`, and e1_r1/e1_r2 got an explicit `action_param: "mjlab"` (they predate the switch). From now on checkpoints also store `run_args` (experiment, variant, action_param, seed, num_envs), and evaluate / play / e4_compare resolve run settings with `resolve_run_settings` (override > config.json > checkpoint `run_args` > legacy default with a warning). Tests: `tests/test_scripts.py`.
+
+### E1-r4: single-clip imitation with learning-rate decay (logged 2026-12-07, before launch)
+
+**Single change vs. E1-r3:** linear decay of all three learning rates (actor 1e-4, critic 1e-4, D 2.5e-4) to 0.1× over the 3600 iterations (`--agent.lr-decay-iters 3600 --agent.lr-final-frac 0.1`). Everything else identical: `walk1_subject5`, `w_G = 0`, γ = 0.95, variant `paper`, action parameterization D1 (MimicKit), clip 0.2, 4096 envs × 32 steps, seed 0, 3600 iterations, checkpoints every 200. Output `results/e1_r4/`. Launched only after `/tmp/pwsearch/S6_DONE` exists and with enough free GPU memory.
+
+**Why:** open issue from E1-r3, survival oscillates 27–73% across checkpoints; constant GPU-scale step sizes are a probable cause.
+
+**Evaluation:** 256-episode protocol every 400 iterations from 1600 on (1600, 2000, 2400, 2800, 3200, 3600). "Clearly more stable" = smaller spread of survival over these checkpoints than E1-r3 (27.3–73.0% over 1600–3600, i.e. 39.1/27.3/73.0/53.5/55.5/72.7%) without a lower final survival. Then 2 more seeds (3600 iterations each, sequential) of whichever E1 setting is better, for mean ± std of final survival.
+
+**E1-r4 result (finished 3600 iterations).** Deterministic evaluation, 256 episodes:
+
+| Checkpoint | 1600 | 2000 | 2400 | 2800 | 3200 | 3600 |
+|------------|------|------|------|------|------|------|
+| E1-r4 survival (LR decay to 0.1×) | 67.2% | 55.5% | **9.8%** | 55.9% | 69.1% | **80.5%** |
+| E1-r4 mean episode (s) | 7.96 | 7.52 | 4.49 | 7.21 | 7.81 | 8.46 |
+| E1-r4 D acc on agent | 0.013 | 0.016 | 0.048 | 0.012 | 0.008 | 0.005 |
+| E1-r3 survival (constant LR) | 39.1% | 27.3% | 73.0% | 53.5% | 55.5% | 72.7% |
+
+**Verdict against the pre-registered criterion: not clearly more stable.** The final survival is higher (80.5% vs. 72.7%) and the last three checkpoints rise monotonically as the step size falls below ~0.4× (55.9 → 69.1 → 80.5%), but the dip to 9.8% at 2400 makes the spread over 1600–3600 *larger* than E1-r3's (range 9.8–80.5% vs. 27.3–73.0%; std 24.6 vs. 18.0 points). Following the rule logged before launch, the two extra E1 seeds use the **E1-r3 setting** (constant LR).
+
+### E1 seeds: e1_s2, e1_s3 (logged 2026-12-07, before launch)
+
+Two more runs of the **E1-r3 setting** (constant LR; `walk1_subject5`, `w_G = 0`, γ = 0.95, paper variant, D1 actions, clip 0.2, 4096 envs × 32 steps), seeds 2 and 3, 3600 iterations each, checkpoints every 200. Output `results/e1_s2/`, `results/e1_s3/`. **Run concurrently** (coordinator's scheduling change; ~2 GiB each; launched together only if ≥ 4.5 GiB is free): GPU contention makes per-iteration time not comparable with E1-r3, so all comparisons are by iteration. Evaluation: final checkpoint (3600) with 256 episodes; report mean ± std of final survival over seeds 0 (E1-r3), 2 and 3.
+
+**E1 seeds result (2026-12-08).** Both runs completed 3600 iterations (concurrently). 256 deterministic episodes per checkpoint; std is the sample standard deviation over 3 seeds.
+
+| Seed | Survival @2400 | Survival @3200 | Survival @3600 (final) | Mean episode @3600 (s) | D acc on agent @3600 |
+|------|----------------|----------------|------------------------|------------------------|----------------------|
+| 0 (`e1_r3`) | 73.0% | 55.5% | **72.7%** | 8.43 | 0.007 |
+| 2 (`e1_s2`) | 67.6% | 22.7% | **53.5%** | 7.45 | 0.011 |
+| 3 (`e1_s3`) | 20.7% | 58.6% | **35.9%** | 6.55 | 0.020 |
+| **mean ± std** | | | **54.0 ± 18.4%** | 7.48 ± 0.94 | |
+
+- **Final survival of the E1-r3 setting: 54.0 ± 18.4%** over 3 seeds (seed 0 = E1-r3).
+- The oscillation is reproduced in the new seeds (seed 2: 67.6 → 22.7 → 53.5%; seed 3: 20.7 → 58.6 → 35.9% at 2400/3200/3600), so the open issue is a property of the setting, not of one run. D accuracy on the deterministic policy stays low in all seeds (0.011–0.020).
+- For reference, E1-r4 (LR decay, one seed) ended at 80.5%, above every constant-LR seed, but it did not meet the pre-registered stability criterion because of its dip at 2400.
+
 ---
 
 # G1 AMP 训练日志
@@ -655,3 +695,43 @@ Evaluation: the 2400 checkpoint of all three seeds with the 256-episode protocol
 - **归一化任务回报 0.900 ± 0.012，论文为 0.90 ± 0.01**（表 1，Humanoid Target Heading，Locomotion 数据集，同样是 3 个种子）。这个结果在多个种子上都成立，而不只是最好的那一次运行。
 - **从走到跑的趋势是一致的：** 三个种子的腾空比例都从最低速档到最高速档严格上升（平均 3.8% → 6.5% → 8.4%）。步频在种子 0 和 2 中最高档最高，但种子 3 并非如此（1.21 Hz，低速档为 1.22 Hz），所以步频是较弱的信号。
 - 判别器在确定性策略上的准确率在种子 0 和 2 中较低（0.03 到 0.05），在种子 3 中较高（0.24），所以离散程度较大：在这个 checkpoint 上，种子 3 的动作不那么像数据。
+
+### 修正：早期运行的 config.json（2026-12-07）
+
+`train.py` 以前在 `apply_experiment()` 覆盖实验相关的 agent 参数之前就写出 `config.json`，所以早期运行的 `agent` 部分记录的是覆盖前的值。逐一对照每次运行的 checkpoint `cfg`：**e1_r1、e1_r2、e1_r3 和 smoke_e1** 记录的是 `w_G = 0.5、w_S = 0.5、γ = 0.99`，而训练实际用的是 `0、1、0.95`。E2/E3 的所有运行除了列表和元组的格式差异外都是正确的（e3_mimickit 之前已手动修正）。对受影响的四次运行，`agent` 部分按 checkpoint 的 `cfg` 重新生成，所有顶层字段保持不变，原文件保存为 `config.orig.json`；e1_r1/e1_r2 补上了显式的 `action_param: "mjlab"`（它们早于该开关）。从现在起 checkpoint 还会保存 `run_args`（experiment、variant、action_param、seed、num_envs），evaluate / play / e4_compare 通过 `resolve_run_settings` 确定运行设置（显式指定 > config.json > checkpoint 的 `run_args` > 旧版默认值并打印警告）。测试：`tests/test_scripts.py`。
+
+### E1-r4：带学习率衰减的单片段模仿（2026-12-07 启动前登记）
+
+**相对 E1-r3 只改一处：** 三个学习率（actor 1e-4、critic 1e-4、判别器 2.5e-4）在 3600 轮内线性衰减到 0.1 倍（`--agent.lr-decay-iters 3600 --agent.lr-final-frac 0.1`）。其余完全相同：`walk1_subject5`，`w_G = 0`，γ = 0.95，变体 `paper`，动作参数化 D1（MimicKit），裁剪 0.2，4096 个环境 × 32 步，种子 0，3600 轮，每 200 轮保存 checkpoint。输出在 `results/e1_r4/`。只在 `/tmp/pwsearch/S6_DONE` 出现且 GPU 空闲显存足够时启动。
+
+**原因：** E1-r3 的待解决问题，生存比例在不同 checkpoint 之间在 27% 到 73% 之间振荡；恒定的 GPU 规模步长是一个可能原因。
+
+**评估：** 从第 1600 轮起每 400 轮用 256 个 episode 的协议评估一次（1600、2000、2400、2800、3200、3600）。“明显更稳定”的定义：这些 checkpoint 的生存比例离散程度小于 E1-r3（第 1600 到 3600 轮为 27.3% 到 73.0%，即 39.1/27.3/73.0/53.5/55.5/72.7%），并且最终生存比例不更低。然后对更好的那种 E1 设置再跑 2 个种子（各 3600 轮，依次运行），报告最终生存比例的均值 ± 标准差。
+
+**E1-r4 结果（完成 3600 轮）。** 确定性评估，256 个 episode：
+
+| Checkpoint | 1600 | 2000 | 2400 | 2800 | 3200 | 3600 |
+|------------|------|------|------|------|------|------|
+| E1-r4 生存比例（学习率衰减到 0.1 倍） | 67.2% | 55.5% | **9.8%** | 55.9% | 69.1% | **80.5%** |
+| E1-r4 平均 episode（秒） | 7.96 | 7.52 | 4.49 | 7.21 | 7.81 | 8.46 |
+| E1-r4 判别器对策略样本的准确率 | 0.013 | 0.016 | 0.048 | 0.012 | 0.008 | 0.005 |
+| E1-r3 生存比例（恒定学习率） | 39.1% | 27.3% | 73.0% | 53.5% | 55.5% | 72.7% |
+
+**按事先登记的标准判定：不算明显更稳定。** 最终生存比例更高（80.5% 对 72.7%），并且当步长降到约 0.4 倍以下后，最后三个 checkpoint 单调上升（55.9 → 69.1 → 80.5%）；但第 2400 轮跌到 9.8%，使第 1600 到 3600 轮的离散程度*大于* E1-r3（范围 9.8% 到 80.5%，对比 27.3% 到 73.0%；标准差 24.6 对 18.0 个百分点）。按启动前登记的规则，另外两个 E1 种子使用 **E1-r3 的设置**（恒定学习率）。
+
+### E1 多种子：e1_s2、e1_s3（2026-12-07 启动前登记）
+
+用 **E1-r3 的设置**（恒定学习率；`walk1_subject5`，`w_G = 0`，γ = 0.95，论文变体，D1 动作参数化，裁剪 0.2，4096 个环境 × 32 步）再跑两次，种子 2 和 3，各 3600 轮，每 200 轮保存 checkpoint。输出在 `results/e1_s2/`、`results/e1_s3/`。**同时运行**（协调者的调度变更；每个约 2 GiB；只有空闲显存不少于 4.5 GiB 时才一起启动）：GPU 争用使每轮耗时不能与 E1-r3 比较，所有对比都按迭代数进行。评估：最终 checkpoint（第 3600 轮），256 个 episode；报告种子 0（E1-r3）、2、3 的最终生存比例均值 ± 标准差。
+
+**E1 多种子结果（2026-12-08）。** 两次运行都完成了 3600 轮（同时运行）。每个 checkpoint 256 个确定性 episode；标准差为 3 个种子的样本标准差。
+
+| 种子 | 第 2400 轮生存比例 | 第 3200 轮生存比例 | 第 3600 轮生存比例（最终） | 第 3600 轮平均 episode（秒） | 第 3600 轮判别器对策略样本的准确率 |
+|------|----------------|----------------|------------------------|------------------------|----------------------|
+| 0 (`e1_r3`) | 73.0% | 55.5% | **72.7%** | 8.43 | 0.007 |
+| 2 (`e1_s2`) | 67.6% | 22.7% | **53.5%** | 7.45 | 0.011 |
+| 3 (`e1_s3`) | 20.7% | 58.6% | **35.9%** | 6.55 | 0.020 |
+| **均值 ± 标准差** | | | **54.0 ± 18.4%** | 7.48 ± 0.94 | |
+
+- **E1-r3 设置的最终生存比例：54.0 ± 18.4%**（3 个种子，种子 0 即 E1-r3）。
+- 振荡在新种子中同样出现（种子 2 在第 2400/3200/3600 轮为 67.6 → 22.7 → 53.5%；种子 3 为 20.7 → 58.6 → 35.9%），说明这个待解决的问题是该设置本身的特性，而不是某一次运行的偶然。所有种子中判别器在确定性策略上的准确率都很低（0.011 到 0.020）。
+- 作为参考，E1-r4（学习率衰减，1 个种子）最终达到 80.5%，高于所有恒定学习率的种子，但由于第 2400 轮的低谷，它没有达到事先登记的稳定性标准。

@@ -67,9 +67,12 @@ def build(args: TrainArgs):
   return env, lib, agent
 
 
-def _save(agent: AMPAgent, path: Path, include_replay: bool) -> None:
+def _save(agent: AMPAgent, path: Path, include_replay: bool, args: "TrainArgs | None" = None) -> None:
+  sd = agent.state_dict(include_replay=include_replay)
+  if args is not None:  # run-level settings, so a checkpoint is usable without config.json
+    sd["run_args"] = {k: getattr(args, k) for k in ("experiment", "variant", "action_param", "seed", "num_envs")}
   tmp = path.with_suffix(".tmp")
-  torch.save(agent.state_dict(include_replay=include_replay), tmp)
+  torch.save(sd, tmp)
   tmp.replace(path)  # atomic: never leave a half-written checkpoint
 
 
@@ -125,8 +128,8 @@ def main(args: TrainArgs) -> None:
       flush=True,
     )
     if args.save_every and it % args.save_every == 0:
-      _save(agent, out / f"model_{it}.pt", args.save_replay)
-  _save(agent, out / "model_final.pt", args.save_replay)
+      _save(agent, out / f"model_{it}.pt", args.save_replay, args)
+  _save(agent, out / "model_final.pt", args.save_replay, args)
   if writer is not None:
     writer.close()
   print(f"[g1_amp] done at iteration {agent.iteration} in {time.time() - t0:.1f}s, saved to {out}")

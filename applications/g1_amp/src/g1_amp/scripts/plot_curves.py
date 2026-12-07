@@ -88,27 +88,30 @@ def _label_end(ax, x, y, text, color):
 
 
 def fig_e1() -> None:
-  runs = [("e1_r1", "r1: clip 0.02"), ("e1_r2", "r2: clip 0.2"), ("e1_r3", "r3: + MimicKit actions")]
+  runs = [("e1_r1", "r1: clip 0.02"), ("e1_r2", "r2: clip 0.2"), ("e1_r3", "r3: + MimicKit actions"),
+          ("e1_r4", "r4: r3 + LR decay")]
   runs = [(r, l) for r, l in runs if (RESULTS / r / "train.log").exists()]
   if not runs:
     return
   plt = _plt()
-  fig, axes = plt.subplots(1, 3, figsize=(12, 3.4))
+  fig, axes = plt.subplots(1, 3, figsize=(13, 3.6))
   for i, (run, label) in enumerate(runs):
     d = parse_log(run)
     axes[0].plot(d["it"], smooth(d["ep_len"]) * 0.02, color=C[i], lw=2, label=label)
     axes[1].plot(d["it"], smooth(d["r_style"]), color=C[i], lw=2, label=label)
-  e = evals("e1_r3")
-  if e:
-    it = np.array(list(e))
-    axes[2].plot(it, [100 * v["survival_fraction"] for v in e.values()], "-o", color=C[2], lw=2, ms=5,
-                 label="r3 survival (10 s)")
+  # Deterministic survival at evaluated checkpoints (r3/r4, plus extra r3-setting seeds if present).
+  evals_runs = [("e1_r3", "r3 (seed 0)", C[2], "-o"), ("e1_r4", "r4 (seed 0, LR decay)", C[3], "-o"),
+                ("e1_s2", "r3 setting, seed 2", C[2], "--s"), ("e1_s3", "r3 setting, seed 3", C[2], ":^")]
+  for run, label, color, style in evals_runs:
+    e = {k: v for k, v in evals(run).items() if k >= 800}
+    if e:
+      axes[2].plot(list(e), [100 * v["survival_fraction"] for v in e.values()], style, color=color, lw=2, ms=5, label=label)
   _style(axes[0], "E1 training episode length (smoothed)", "seconds")
   _style(axes[1], "E1 style reward (smoothed)", "r_S")
-  _style(axes[2], "E1-r3 deterministic eval, 256 episodes", "% episodes surviving 10 s")
+  _style(axes[2], "E1 deterministic eval, 256 episodes", "% episodes surviving 10 s")
   axes[2].set_ylim(0, 100)
   for ax in axes:
-    ax.legend(fontsize=8, frameon=False)
+    ax.legend(fontsize=7, frameon=False)
   fig.tight_layout()
   fig.savefig(FIG / "e1_curves.png", dpi=90)
   plt.close(fig)

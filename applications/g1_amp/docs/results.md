@@ -8,7 +8,7 @@ All evaluations are deterministic (policy mean action) episodes of 10 s that sta
 
 | Experiment | Question | Verdict |
 |------------|----------|---------|
-| E1 single-clip imitation | Can the discriminator alone teach the clip's style? | **Partially passed**: style learned, D not collapsed on the policy; 10 s survival oscillates 27–73% across checkpoints |
+| E1 single-clip imitation | Can the discriminator alone teach the clip's style? | **Partially passed**: style learned, D not collapsed on the policy; final 10 s survival **54.0 ± 18.4% over 3 seeds**, oscillating across checkpoints in every seed; LR decay (E1-r4) reached 80.5% but did not remove the oscillation |
 | E2 Target Heading | Task + style: does performance match the paper, and does gait change with speed? | **Passed**: normalized task return **0.900 ± 0.012 over 3 seeds** vs. the paper's 0.90 ± 0.01; flight phase rises with target speed in every seed |
 | E3 ablations | Gradient penalty, MimicKit variant, replay buffer | No GP: style collapses (paper claim on motion quality reproduced); MimicKit variant: higher return, no gait transition; no replay buffer: no measurable effect at GPU scale |
 | E4 vs. hand-tuned g1_mjlab | What does AMP buy over a hand-shaped velocity reward? | Natural whole-body motion (arm swing) at the cost of tracking precision and some robustness |
@@ -35,6 +35,26 @@ Evaluation of E1-r3 (256 episodes per checkpoint):
 - On deterministic rollouts D scores ~99% of policy transitions like data (accuracy on agent samples 0.007–0.02): the policy's motion is close to the clip.
 - A single 20 s episode without auto-reset (`results/e1_r3/play_model_3600_single.mp4`) walks upright for 17.4 s.
 - Open issue: survival oscillates. Probable causes: D dominates on *noisy* training transitions (training accuracy ≈ 1.0 because of the σ = 0.05 exploration noise; style reward slowly falls from 0.43 to 0.17), and constant learning rates.
+
+### Stability follow-up: learning-rate decay and seeds
+
+**E1-r4** = E1-r3 with one change: all three learning rates decay linearly to 0.1× over the 3600 iterations.
+
+| Checkpoint | 1600 | 2000 | 2400 | 2800 | 3200 | 3600 |
+|------------|------|------|------|------|------|------|
+| E1-r3, constant LR (seed 0) | 39.1% | 27.3% | 73.0% | 53.5% | 55.5% | 72.7% |
+| E1-r4, LR decay to 0.1× (seed 0) | 67.2% | 55.5% | 9.8% | 55.9% | 69.1% | 80.5% |
+
+E1-r4 ends higher (80.5% vs. 72.7%) and its last three checkpoints rise monotonically as the step size falls below ~0.4×, but the dip to 9.8% at 2400 makes its spread larger than E1-r3's, so it did not meet the stability criterion logged before launch. The extra seeds therefore use the E1-r3 setting:
+
+| Seed | Survival @2400 | Survival @3200 | Survival @3600 (final) | Mean episode @3600 (s) | D acc on agent @3600 |
+|------|----------------|----------------|------------------------|------------------------|----------------------|
+| 0 (`e1_r3`) | 73.0% | 55.5% | **72.7%** | 8.43 | 0.007 |
+| 2 (`e1_s2`) | 67.6% | 22.7% | **53.5%** | 7.45 | 0.011 |
+| 3 (`e1_s3`) | 20.7% | 58.6% | **35.9%** | 6.55 | 0.020 |
+| **mean ± std** | | | **54.0 ± 18.4%** | 7.48 ± 0.94 | |
+
+The oscillation appears in every seed, so it is a property of this setting. D stays uncollapsed on the deterministic policy in all seeds. A probable cause remains the discriminator winning on noisy training transitions; candidate fixes not yet tried are training D on fresh rollout samples as MimicKit does, or a longer and lower final learning-rate phase.
 
 ## E2: Target Heading
 
@@ -136,7 +156,7 @@ The setups differ: g1_mjlab round 17 actuates 12 leg joints (waist and arms PD-h
 
 | 实验 | 要回答的问题 | 结论 |
 |------|--------------|------|
-| E1 单片段模仿 | 只靠判别器能否学会片段的风格？ | **部分通过**：学会了风格，判别器在策略上没有塌缩；10 秒生存比例在不同 checkpoint 之间在 27% 到 73% 之间振荡 |
+| E1 单片段模仿 | 只靠判别器能否学会片段的风格？ | **部分通过**：学会了风格，判别器在策略上没有塌缩；**3 个种子**的最终 10 秒生存比例为 **54.0 ± 18.4%**，每个种子在不同 checkpoint 之间都有振荡；学习率衰减（E1-r4）达到 80.5%，但没有消除振荡 |
 | E2 Target Heading | 任务 + 风格：性能能否达到论文水平，步态是否随速度变化？ | **通过**：**3 个种子**的归一化任务回报为 **0.900 ± 0.012**，论文为 0.90 ± 0.01；每个种子的腾空比例都随目标速度上升 |
 | E3 消融 | 梯度惩罚、MimicKit 变体、回放池 | 去掉梯度惩罚：风格塌缩（论文关于动作质量的结论得到复现）；MimicKit 变体：回报更高，但步态不随速度切换；去掉回放池：在 GPU 规模下没有可测量的影响 |
 | E4 对比手调的 g1_mjlab | 与手工设计的速度 reward 相比，AMP 带来了什么？ | 自然的全身动作（手臂摆动），代价是跟踪精度和部分稳定性 |
@@ -163,6 +183,26 @@ E1-r3 的评估（每个 checkpoint 256 个 episode）：
 - 在确定性 rollout 上，判别器把约 99% 的策略转移打出了像数据的分数（对策略样本的准确率 0.007 到 0.02）：策略的动作与片段很接近。
 - 单个不自动重置的 20 秒 episode（`results/e1_r3/play_model_3600_single.mp4`）中，机器人直立行走了 17.4 秒。
 - 待解决的问题：生存比例振荡。可能的原因：判别器在*带噪声的*训练转移上占优（由于 σ = 0.05 的探索噪声，训练准确率约为 1.0；风格 reward 从 0.43 缓慢降到 0.17），以及学习率恒定。
+
+### 稳定性补充实验：学习率衰减与多种子
+
+**E1-r4** = E1-r3 只改一处：三个学习率在 3600 轮内线性衰减到 0.1 倍。
+
+| Checkpoint | 1600 | 2000 | 2400 | 2800 | 3200 | 3600 |
+|------------|------|------|------|------|------|------|
+| E1-r3，恒定学习率（种子 0） | 39.1% | 27.3% | 73.0% | 53.5% | 55.5% | 72.7% |
+| E1-r4，学习率衰减到 0.1 倍（种子 0） | 67.2% | 55.5% | 9.8% | 55.9% | 69.1% | 80.5% |
+
+E1-r4 的最终值更高（80.5% 对 72.7%），并且当步长降到约 0.4 倍以下后，最后三个 checkpoint 单调上升；但第 2400 轮跌到 9.8%，使它的离散程度大于 E1-r3，因此没有达到启动前登记的稳定性标准。所以另外两个种子使用 E1-r3 的设置：
+
+| 种子 | 第 2400 轮生存比例 | 第 3200 轮生存比例 | 第 3600 轮生存比例（最终） | 第 3600 轮平均 episode（秒） | 第 3600 轮判别器对策略样本的准确率 |
+|------|----------------|----------------|------------------------|------------------------|----------------------|
+| 0 (`e1_r3`) | 73.0% | 55.5% | **72.7%** | 8.43 | 0.007 |
+| 2 (`e1_s2`) | 67.6% | 22.7% | **53.5%** | 7.45 | 0.011 |
+| 3 (`e1_s3`) | 20.7% | 58.6% | **35.9%** | 6.55 | 0.020 |
+| **均值 ± 标准差** | | | **54.0 ± 18.4%** | 7.48 ± 0.94 | |
+
+每个种子都出现了振荡，说明这是该设置本身的特性。所有种子中判别器在确定性策略上都没有塌缩。可能的原因仍是判别器在带噪声的训练转移上占优；尚未尝试的修正包括像 MimicKit 那样用当前 rollout 的样本训练判别器，或者更长、更低的最终学习率阶段。
 
 ## E2：Target Heading
 

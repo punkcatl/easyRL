@@ -13,7 +13,6 @@ Usage:
 
 from __future__ import annotations
 
-import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -50,22 +49,21 @@ def main(args: PlayArgs) -> None:
     args.device = "cpu"
 
   from g1_amp.agent.networks import Actor
-  from g1_amp.scripts.common import RESULTS, make_env
+  from g1_amp.scripts.common import RESULTS, make_env, resolve_run_settings
 
   sd = None
-  run_cfg = {}
   if args.checkpoint is not None:
     sd = torch.load(args.checkpoint, map_location=args.device, weights_only=False)
-    cfg_file = args.checkpoint.parent / "config.json"
-    run_cfg = json.loads(cfg_file.read_text()) if cfg_file.exists() else {}
-  experiment = args.experiment or run_cfg.get("experiment", "e2")
-  variant = args.variant or run_cfg.get("variant", "paper")
+    run = resolve_run_settings(args.checkpoint, sd, experiment=args.experiment, variant=args.variant)
+  else:  # zero-action scene check with the current defaults
+    run = {"experiment": args.experiment or "e2", "variant": args.variant or "paper", "action_param": "mimickit"}
+  experiment, variant = run["experiment"], run["variant"]
   env, _ = make_env(
     experiment, variant, args.num_envs, args.device,
     auto_reset=not args.single_episode,  # the viewer / looping video do not handle manual resets
     render_mode="rgb_array" if args.video else None,
     debug_vis=True,
-    action_param=run_cfg.get("action_param", "mjlab" if args.checkpoint else "mimickit"),
+    action_param=run["action_param"],
     episode_length_s=max(args.seconds, 10.0) if args.single_episode else 10.0,
     speed_range=(args.speed, args.speed) if args.speed is not None else (0.5, 2.0),
   )

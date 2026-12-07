@@ -79,6 +79,11 @@ class AMPConfig:
   critic_lr: float = 1e-4
   disc_lr: float = 2.5e-4
   disc_weight_decay: float = 0.0  # MimicKit: 1e-4
+  # Learning-rate schedule (E1-r4): linear decay of all three step sizes from
+  # their base value to ``lr_final_frac`` x base over ``lr_decay_iters``
+  # iterations, then constant. 0 disables the schedule (constant step sizes).
+  lr_decay_iters: int = 0
+  lr_final_frac: float = 0.1
   # Networks
   hidden: tuple[int, ...] = (1024, 512)
   action_std: float = 0.05  # fixed Sigma
@@ -274,8 +279,23 @@ class AMPAgent:
 
   # -- one iteration of Algorithm 1 ----------------------------------------
 
+  def lr_factor(self) -> float:
+    """Step-size multiplier for the current iteration (1 without a schedule)."""
+    c = self.cfg
+    if c.lr_decay_iters <= 0:
+      return 1.0
+    return 1.0 - (1.0 - c.lr_final_frac) * min(self.iteration / c.lr_decay_iters, 1.0)
+
+  def _apply_lr_schedule(self) -> float:
+    c, f = self.cfg, self.lr_factor()
+    for opt, base in ((self.actor_opt, c.actor_lr), (self.critic_opt, c.critic_lr), (self.disc_opt, c.disc_lr)):
+      for g in opt.param_groups:
+        g["lr"] = base * f
+    return f
+
   def train_iteration(self) -> dict[str, float]:
     c = self.cfg
+    lr_f = self._apply_lr_schedule()
     t0 = time.time()
     data = self.collect()
     t_collect = time.time() - t0
@@ -309,6 +329,7 @@ class AMPAgent:
       "episode/terminations": float(data["n_term"]),
       "episode/timeouts": float(data["n_trunc"]),
       "policy/out_w_abs": self.actor.mu[-1].weight.abs().mean().item(),  # init ~0.005
+      "lr/factor": lr_f,
       "policy/mean_abs_action": data["act"].abs().mean().item(),
       "time/collect_s": t_collect,
       "time/iteration_s": time.time() - t0,

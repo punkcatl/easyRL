@@ -67,3 +67,34 @@ def make_env(
   env = ManagerBasedRlEnv(env_cfg, device=device, render_mode=render_mode)
   lib = get_motion_lib(env, files, flags)
   return env, lib
+
+
+RUN_KEYS = ("experiment", "variant", "action_param")
+
+
+def resolve_run_settings(checkpoint, sd: dict, **overrides) -> dict:
+  """Run-level settings for re-using a checkpoint (evaluate / play / e4).
+
+  Priority: explicit override > results/<run>/config.json (top level) > the
+  checkpoint's stored ``run_args`` (saved by train.py from 2026-12-07 on) >
+  legacy defaults. The legacy default ``action_param="mjlab"`` only applies to
+  runs from before the action-parameterization switch existed (E1-r1/r2), and a
+  warning is printed whenever a default is used.
+  """
+  import json
+  from pathlib import Path
+
+  cfg_file = Path(checkpoint).parent / "config.json"
+  run_cfg = json.loads(cfg_file.read_text()) if cfg_file.exists() else {}
+  stored = sd.get("run_args", {}) or {}
+  legacy = {"experiment": "e2", "variant": sd.get("cfg", {}).get("variant", "paper"), "action_param": "mjlab"}
+  out = {}
+  for k in RUN_KEYS:
+    for source in (overrides, run_cfg, stored):
+      if source.get(k) is not None:
+        out[k] = source[k]
+        break
+    else:
+      out[k] = legacy[k]
+      print(f"[g1_amp] WARNING: {k} not found in config.json or checkpoint; assuming legacy default {legacy[k]!r}")
+  return out

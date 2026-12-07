@@ -37,7 +37,7 @@ import torch
 import tyro
 
 from g1_amp import metrics as M
-from g1_amp.scripts.common import APP, RESULTS, make_env
+from g1_amp.scripts.common import APP, RESULTS, make_env, resolve_run_settings
 from g1_amp.tasks.heading import com_velocity_w
 
 G1_MJLAB = APP.parent / "g1_mjlab"
@@ -101,8 +101,10 @@ def rollout_amp(args: E4Args, speed: float, render: bool):
   from g1_amp.agent.networks import Actor
 
   sd = torch.load(args.amp_checkpoint, map_location=args.device, weights_only=False)
-  env, _ = make_env("e2", "paper", args.num_envs, args.device, auto_reset=True,
-                    render_mode="rgb_array" if render else None, action_param="mimickit",
+  run = resolve_run_settings(args.amp_checkpoint, sd)
+  assert run["experiment"] == "e2", "E4 needs a Target Heading (E2) checkpoint"
+  env, _ = make_env("e2", run["variant"], args.num_envs, args.device, auto_reset=True,
+                    render_mode="rgb_array" if render else None, action_param=run["action_param"],
                     speed_range=(speed, speed))
   obs, _ = env.reset()
   robot = env.scene["robot"]

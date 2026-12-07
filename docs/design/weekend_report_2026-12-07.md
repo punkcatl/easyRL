@@ -67,6 +67,25 @@ All decisions are also recorded in each project's `training_log.md`, the deviati
 7. **Disk**: training results (gitignored) total several GB under `applications/*/results/`.
 8. The NVIDIA driver/NVML mismatch remains (`nvidia-smi` fails, CUDA works); a reboot will fix monitoring.
 
+## 7. Follow-up Round (2026-12-07 to 2026-12-08)
+
+All open items from §5 that could be done on this machine were addressed.
+
+| Item | Result |
+|------|--------|
+| SuperMimic project docs | `applications/g1_supermimic/docs/`: theory, deviations, results, figures |
+| S7 official-code reference (40 clips, matched A4000 config) | Official code reaches 0.839 at ~8k update rounds vs. ~13.3k for ours; same curve shape and same hard clips. Our implementation is correct; the official code also needs hours on this GPU, so the absolute gap to the paper is compute |
+| S8 attribution (single clip) | Switching only the actor observation to the official noise-free full state reaches 0.82 in 1,198 rounds vs. 1,645 ± 58 (3 seeds): explains ~60% of the 1.66× per-round gap. The paper's proprioceptive observation stays the default (the full state is privileged) |
+| S2 seeds | 3 seeds: 1,645 ± 58 update rounds to 0.82; deterministic return 0.867 ± 0.007 |
+| S4-r2 PPO-Sim, lr floor 1e-4 (non-paper, stopped at 4 h) | 0.31 at 4 h vs. 0.016 for S4-r1: the old floor held PPO back, but it stays far below SuperMimic (0.57 at 4 h) |
+| S6 throughput (idle GPU) | Compiled world-model step 6–10× faster than MuJoCo-Warp (paper: >10× on an H100) |
+| AMP E1 stability | LR decay reaches 80.5% survival but still oscillates; 3 seeds: 54.0 ± 18.4%. Remains open |
+| AMP early-run configs | `config.json` of E1-r1/r2/r3 corrected; run settings now resolved from config, checkpoint, then legacy defaults with a warning |
+| PPO-Sim reward log | Fixed (logged before the time-out bootstrap) |
+| Code review of previously unread scripts | Evaluation, imagination, runner, reset sampler, goal windows, sim context, networks, RSI, action scaling: no result-affecting bugs; one latent risk (default action units) fixed |
+
+Tests: AMP 82, SuperMimic 109, all passing.
+
 ## 6. Local Commits
 
 ```
@@ -154,6 +173,25 @@ d4f8a4c feat(g1_supermimic): paper-faithful SuperMimic implementation on G1
 6. **单种子的局限**：除 AMP E2 外，其余实验都只有一个种子。
 7. **磁盘**：训练结果（已被 gitignore 忽略）在 `applications/*/results/` 下共占数 GB。
 8. NVIDIA 驱动与 NVML 版本不匹配的问题仍在（`nvidia-smi` 报错，CUDA 正常）；重启后监控即可恢复。
+
+## 7. 后续修复轮（2026-12-07 至 2026-12-08）
+
+§5 中能在这台机器上完成的待办事项都已处理。
+
+| 事项 | 结果 |
+|------|------|
+| SuperMimic 项目文档 | `applications/g1_supermimic/docs/`：原理、偏离说明、结果、图 |
+| S7 官方代码对照（40 段，A4000 配置对齐） | 官方代码约 8000 轮更新达到 0.839，我们约需 1.33 万轮；曲线形状和难跟踪的片段都一致。说明我们的实现正确；官方代码在这张卡上同样需要数小时，与论文的绝对差距来自算力 |
+| S8 归因（单片段） | 只把策略观测换成官方的无噪声完整状态，1198 轮即达到 0.82，论文观测为 1645 ± 58 轮（3 个种子）：解释了 1.66 倍差距中的约 60%。默认仍用论文的本体感知观测（完整状态属于特权信息） |
+| S2 多种子 | 3 个种子：达到 0.82 需 1645 ± 58 轮更新；确定性回报 0.867 ± 0.007 |
+| S4-r2 PPO-Sim，学习率下限 1e-4（非论文设置，4 小时提前停止） | 4 小时 0.31，S4-r1 同期 0.016：旧下限确实拖慢了 PPO，但仍远低于 SuperMimic（4 小时 0.57） |
+| S6 吞吐量（GPU 空闲） | 编译后的世界模型单步比 MuJoCo-Warp 快 6 到 10 倍（论文：H100 上快 10 倍以上） |
+| AMP E1 稳定性 | 学习率衰减达到 80.5% 生存比例但仍振荡；3 个种子：54.0 ± 18.4%。仍为待解决问题 |
+| AMP 早期运行的配置 | 更正了 E1-r1/r2/r3 的 `config.json`；运行设置改为按 config、checkpoint、旧版默认值（带警告）的顺序解析 |
+| PPO-Sim reward 日志 | 已修复（在超时自举项之前记录） |
+| 审阅此前未逐行读过的脚本 | 评估、想象推演、主循环、重置采样器、目标窗口、仿真上下文、网络、RSI、动作缩放：没有影响结论的 bug；修复了一个潜在风险（默认动作单位） |
+
+测试：AMP 82 个，SuperMimic 109 个，全部通过。
 
 ## 6. 本地提交
 

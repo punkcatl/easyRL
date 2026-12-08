@@ -502,14 +502,15 @@ def fig_compare():
     grid = pp.ParamGrid([pp.Param("env", list(ENV_LABEL), "问题类型", widget="select", default="平稳（1000 步）")], compute)
     f1 = pp.make_figure("平均奖励（分箱平均）", "拉杆次数（环境步数）", "每步奖励", height=280)
     f2 = pp.make_figure("选中最优臂的比例", "拉杆次数（环境步数）", "%", height=280, y_range=(0, 100))
-    f3 = pp.make_figure("累计后悔值", "拉杆次数（环境步数）", "累计后悔值", height=300)
+    f3 = pp.make_figure("累计后悔值", "拉杆次数（环境步数）", "累计后悔值", height=410)
     items = []
     for j, (label, _, _) in enumerate(COMPARE):
         for f, s in ((f1, "r"), (f2, "o")):
             pp.add_band(f, grid.source(f"{s}{j}"), color=P[j], alpha=0.12, line_width=1.8)
         ln, _ = pp.add_band(f3, grid.source(f"g{j}"), color=P[j], alpha=0.12, line_width=1.8)
         items.append((label, [ln]))
-    f3.add_layout(Legend(items=items, label_text_font_size="11px"), "right")
+    # 图例放在图下方：放右侧时手机宽度下绘图区只剩几十像素
+    f3.add_layout(Legend(items=items, label_text_font_size="11px"), "below")
     return column(grid.controls(ncols=1), row(f1, f2, sizing_mode="stretch_width"), f3,
                   sizing_mode="stretch_width")
 
@@ -570,7 +571,7 @@ def fig_param_study():
 
     grid = pp.ParamGrid([pp.Param("env", list(ENV_LABEL), "问题类型", widget="select", default="平稳（1000 步）")], compute)
     f = pp.make_figure("参数研究：平均奖励 vs 超参数（平稳：1000 步平均；非平稳：后 1500 步平均）",
-                       "超参数取值 ε / α / c / Q₁（对数刻度）", "平均奖励", height=340, x_range=(-7.5, 2.5))
+                       "超参数取值 ε / α / c / Q₁（对数刻度）", "平均奖励", height=440, x_range=(-7.5, 2.5))
     for j, label in enumerate(STUDY):
         pp.add_band(f, grid.source(f"s{j}"), color=P[[0, 4, 3, 1][j]], legend_label=label, alpha=0.2)
         f.scatter("x", "mean", source=grid.source(f"s{j}"), color=P[[0, 4, 3, 1][j]], size=6)
@@ -580,7 +581,7 @@ def fig_param_study():
     f.xaxis.ticker = FixedTicker(ticks=ticks)
     f.xaxis.major_label_overrides = {t: _pow2_label(2.0 ** t) for t in ticks}
     f.legend.label_text_font_size = "11px"
-    f.add_layout(f.legend[0], "right")
+    f.add_layout(f.legend[0], "below")       # 放右侧时手机宽度下绘图区会被挤成一条
     return grid.layout(f, ncols=1)
 
 

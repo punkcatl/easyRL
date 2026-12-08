@@ -473,7 +473,7 @@ def fig_model_error():
                 "metrics": {"1 步车距误差": f"{d['err1']:.3f} m", "1 s 后": f"{d['err10']:.2f} m",
                             "3 s 后": f"{d['err30']:.2f} m",
                             "3 s 后成员分歧（标准差）": "—" if n_ens == 1 else f"{d['spread30']:.2f} m",
-                            "分布外 / 分布内一步误差": f"{d['mse_ood'] / d['mse_in']:.0f} 倍"}}
+                            "分布外 / 分布内一步均方误差": f"{d['mse_ood'] / d['mse_in']:.0f} 倍"}}
 
     grid = pp.ParamGrid([pp.Param("n_data", MODEL_DATA, "训练数据量", unit="条转移", default=1000),
                          pp.Param("n_ens", MODEL_ENS, "集成成员数 K", widget="select", fmt="{:d}", default=5)],
@@ -517,7 +517,7 @@ def fig_mpc_grid():
                             "物理模型 MPC 回报": f"{ps[H]['return']:.1f}",
                             "ACC 基线回报": f"{ps['acc']:.1f}",
                             "碰撞（3 个场景）": f"{d['coll']}",
-                            "闭环中的一步模型误差": f"日志上的 {d['cl']:.1f} 倍",
+                            "闭环中的一步模型均方误差": f"日志上的 {d['cl']:.1f} 倍",
                             "每步规划耗时": f"{d['ms']:.0f} ms"}}
 
     grid = pp.ParamGrid([pp.Param("n_data", MODEL_DATA, "训练数据量", unit="条转移", default=1000),

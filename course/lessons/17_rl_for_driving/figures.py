@@ -249,7 +249,8 @@ def fig_hybrid():
     ref = E.car_curve_ref("舒适型 MPC（RL 的底座）")    # 同一批 5 个场景上的舒适型 MPC
     fc.add_layout(Span(location=ref, dimension="width", line_color=C["muted"], line_dash="dashed", line_width=2))
     # Span 不参与自动量程：选 ACC / 调好的 MPC（回报约 −7）时纵轴只围着那条水平线，参照线会跑出画面；加一条透明线把它纳入量程
-    fc.line([steps[0], steps[-1]], [ref, ref], line_alpha=0.0)
+    # 选“舒适型 MPC”时曲线就是这条参照线本身，量程会塌缩成 1e-6 宽（刻度 −16.4328786…）；再撑开 ±2
+    fc.line([steps[0], steps[-1]], [ref - 2.0, ref + 2.0], line_alpha=0.0)
     fc.add_layout(Label(x=steps[0], y=ref, text="舒适型 MPC（同一批场景）", text_font_size="11px",
                         text_color="#6C7787", text_align="left", y_offset=4))
     fc.legend.location = "bottom_right"
@@ -322,9 +323,10 @@ def fig_highway():
     f2.add_layout(Whisker(base="x", lower="vlo", upper="vhi", source=src, line_color="#3A4554"))
     for f in (f1, f2):
         f.xaxis.major_label_orientation = 0.9
-        f.xaxis.group_label_orientation = 0.0
+        # 组名（策略名）也斜着写：横着写时相邻组名在中等宽度下就连成一串，手机宽度下完全重叠
+        f.xaxis.group_label_orientation = 0.5
         f.xaxis.major_label_text_font_size = "9px"
-        f.xaxis.group_text_font_size = "11px"
+        f.xaxis.group_text_font_size = "10.5px"
         f.xgrid.visible = False
         f.add_tools(HoverTool(tooltips=[("", "@x"), ("碰撞率", "@c{0.0}%"), ("车速", "@v{0.0} m/s")]))
     return column(f1, f2, sizing_mode="stretch_width")

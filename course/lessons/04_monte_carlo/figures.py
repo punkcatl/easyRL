@@ -7,7 +7,7 @@ import time
 
 import numpy as np
 from bokeh.layouts import column, row
-from bokeh.models import ColumnDataSource, LabelSet, Span
+from bokeh.models import ColumnDataSource, CustomJS, LabelSet, Span
 
 import rl_page as pp
 from rlcourse.algos import monte_carlo as mc
@@ -227,12 +227,23 @@ def fig_prediction():
     f = pp.make_figure("停车场：只用前 N 趟数据的 MC 估计 V̂(s)（seed 0）", "", "", height=450,
                        x_range=(-0.52, ncols - 0.48), y_range=(-0.52, nrows - 0.48), tools="save")
     f.rect("x", "y", width=0.97, height=0.95, source=cells, fill_color="color", line_color="#C9D1DA")
-    f.add_layout(LabelSet(x="x", y="y", text="v", source=cells, text_font_size="14px", text_font_style="bold",
-                          text_align="center", text_baseline="middle", y_offset=13, text_color="tc"))
-    f.add_layout(LabelSet(x="x", y="y", text="t", source=cells, text_font_size="10px",
-                          text_align="center", text_baseline="middle", y_offset=-6, text_color="tc"))
-    f.add_layout(LabelSet(x="x", y="y", text="n", source=cells, text_font_size="10px",
-                          text_align="center", text_baseline="middle", y_offset=-20, text_color="tc"))
+    lab_v = LabelSet(x="x", y="y", text="v", source=cells, text_font_size="14px", text_font_style="bold",
+                     text_align="center", text_baseline="middle", y_offset=13, text_color="tc")
+    lab_t = LabelSet(x="x", y="y", text="t", source=cells, text_font_size="10px",
+                     text_align="center", text_baseline="middle", y_offset=-6, text_color="tc")
+    lab_n = LabelSet(x="x", y="y", text="n", source=cells, text_font_size="10px",
+                     text_align="center", text_baseline="middle", y_offset=-20, text_color="tc")
+    for lab in (lab_v, lab_t, lab_n):
+        f.add_layout(lab)
+    # 文字是固定像素大小、格子随页面变窄：手机宽度下每格只有 40 px 左右，三行字会挤出格子、互相压住。
+    # 格子太窄时只留估计值一行（字号随格宽缩小），“真值 / n”两行隐藏（宽屏下照常显示）
+    f.js_on_change("inner_width", CustomJS(args=dict(f=f, v=lab_v, t=lab_t, n=lab_n, ncols=ncols), code="""
+const cell = f.inner_width / ncols;
+const full = cell >= 62;
+t.visible = full; n.visible = full;
+v.y_offset = full ? 13 : 0;
+v.text_font_size = (full ? 14 : Math.max(9, Math.min(14, cell * 0.27))).toFixed(1) + 'px';
+"""))
     f.axis.visible = False
     f.grid.visible = False
 

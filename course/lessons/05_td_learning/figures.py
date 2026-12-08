@@ -439,7 +439,8 @@ def fig_cliff():
         metrics["Q-learning 后 100 回合每回合掉崖"] = f"{sq['falls'][:, -100:].mean():.2f} 次"
         metrics["SARSA 贪心路径（中位数）"] = plen_text(ss)
         metrics["Q-learning 贪心路径（中位数）"] = plen_text(sq)
-        metrics["路径图所用 seed：SARSA / Q"] = f"第 {ks + 1} / 第 {kq + 1} 个"
+        seed_txt = lambda s, k: f"第 {k + 1} 个" + ("" if any(s["reached"]) else "（都没到终点）")
+        metrics["路径图所用 seed：SARSA / Q"] = f"{seed_txt(ss, ks)} / {seed_txt(sq, kq)}"
         metrics["贴崖走的 seed：SARSA / Q"] = f"{sum(ss['hug'])} / {sum(sq['hug'])}（共 {N_SEEDS}）"
         out["metrics"] = metrics
         return out

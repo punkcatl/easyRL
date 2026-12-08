@@ -361,7 +361,7 @@ def fig_sweep():
         }
 
     grid = pp.ParamGrid([pp.Param("hyper", labels, "改哪个超参数", default=labels[0]),
-                         pp.Param("level", [1, 2, 3, 4], "取值档位（从小到大，见右侧指标）", default=2)],
+                         pp.Param("level", [1, 2, 3, 4], "取值档位（从小到大，见下方指标“当前取值”）", default=2)],
                         compute)
     f1 = pp.make_figure("评估回报（贪心策略，3 个 seed：线 = 均值，带 = 最小~最大）", "环境步数", "回报",
                         height=300, y_range=(0, 520))

@@ -551,14 +551,23 @@ def fig_baird_diagram():
     f.add_layout(Arrow(end=VeeHead(size=10, fill_color=pp.COLORS["danger"], line_color=pp.COLORS["danger"]),
                        x_start=2.1, y_start=0.25, x_end=0.4, y_end=1.72,
                        line_color=pp.COLORS["danger"], line_width=1.6, line_dash="dashed"))
+    node_labels = []
     for src in (up, low):
         f.ellipse("x", "y", width=0.95, height=0.55, source=src, fill_color="#EEF4F5",
                   line_color=pp.COLORS["primary"], line_width=2)
-        f.add_layout(LabelSet(x="x", y="y", text="label", source=src, text_align="center",
-                              text_baseline="middle", text_font_size="11px", text_color="#17202B"))
+        node_labels.append(LabelSet(x="x", y="y", text="label", source=src, text_align="center",
+                                    text_baseline="middle", text_font_size="11px", text_color="#17202B"))
+        f.add_layout(node_labels[-1])
+    # 椭圆随图宽缩放、文字不缩：手机宽度下每个椭圆只有 40 px 宽，"2w1+w8" 会压到隔壁；按椭圆宽度缩小字号
+    f.js_on_change("inner_width", CustomJS(args=dict(f=f, labs=node_labels), code="""
+const w = f.inner_width * 0.95 / 7.6;
+const fs = Math.max(7, Math.min(11, w / 4.6)).toFixed(1) + 'px';
+for (const l of labs) l.text_font_size = fs;
+"""))
     f.add_layout(LabelSet(x="x", y="y", text="t", text_font_size="11.5px", text_color="#3A4554",
                           source=ColumnDataSource(data={
-                              "x": [-0.6, 4.3], "y": [-0.6, -0.6],
+                              # 两句上下排、都靠左：并排时窄屏（手机）下两句会压在一起
+                              "x": [-0.6, -0.6], "y": [-0.48, -0.82],
                               "t": ["实线（青）：去下方状态。目标策略 π 永远选它",
                                     "虚线（红）：均匀去上方 6 个之一"]})))
     f.axis.visible = False

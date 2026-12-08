@@ -227,7 +227,7 @@ def fig_rollout():
             ys.append(N - 1 - i)
             colors.append(pal[ep[t, i] % 2])
     f = pp.make_figure("一次 rollout：N = 4 个环境同步各走 T = 40 步（同一种颜色 = 同一局）",
-                       "时间步 t（rollout 内）", "", height=220, x_range=(-1, T + 3.5), y_range=(-0.8, N - 0.2))
+                       "时间步 t（rollout 内）", "", height=245, x_range=(-1, T + 3.5), y_range=(-0.8, N - 0.2))
     f.rect(xs, ys, width=0.92, height=0.7, color=colors, alpha=0.85, line_color=None)
     tx, ty = np.where(term)
     f.scatter(tx + 0.5, N - 1 - ty, marker="x", size=13, line_width=3, color=pp.COLORS["danger"],
@@ -236,10 +236,9 @@ def fig_rollout():
               color=pp.COLORS["accent"], legend_label="rollout 末尾：用 V(s_T) 自举")
     f.yaxis.ticker = list(range(N))
     f.yaxis.major_label_overrides = {N - 1 - i: f"环境 {i + 1}" for i in range(N)}
-    f.legend.location = "top_right"
-    f.legend.orientation = "horizontal"
+    f.legend.location = "top_left"
     f.legend.label_text_font_size = "11px"
-    f.add_layout(f.legend[0], "below")
+    f.add_layout(f.legend[0], "below")      # 竖排两行：横排时手机宽度下第一条图例的开头会被裁掉
     return f
 
 

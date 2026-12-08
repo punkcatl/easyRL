@@ -525,6 +525,15 @@ METRICS_CSS = """
 .rl-metric .v { font-size: 17px; font-weight: 700; color: #17202B; font-variant-numeric: tabular-nums; }
 """
 
+#: 滑块标题默认不换行，窄屏（手机宽度）下长标题和当前取值会伸出面板外看不到；允许换行
+SLIDER_CSS = ".bk-slider-title { white-space: normal; overflow-wrap: anywhere; }"
+
+#: 下拉框标题同理：默认不换行，几个下拉框并排时窄屏下长标题会压到右边那个下拉框的标题上
+SELECT_CSS = ".bk-input-group > label { white-space: normal; overflow-wrap: anywhere; }"
+
+#: 并排子图在窄屏下改为上下堆叠（gridplot 的格子位置写在各子图 shadow DOM 的 :host 上）
+NARROW_STACK_CSS = "@media (max-width: 640px) { :host { grid-column: 1 / -1 !important; grid-row: auto !important; } }"
+
 
 class Param:
     """ParamGrid 的一个参数。
@@ -675,14 +684,15 @@ class ParamGrid:
             if p.widget == "select":
                 opts = [p.text(v) for v in p.values]
                 w = Select(title=p.label, options=opts, value=opts[p.default_index],
-                           sizing_mode="stretch_width", css_classes=["rl-select"])
+                           sizing_mode="stretch_width", css_classes=["rl-select"],
+                           stylesheets=[InlineStyleSheet(css=SELECT_CSS)])
                 specs.append({"kind": "select", "options": opts})
             else:
                 w = Slider(start=0, end=max(1, len(p.values) - 1), step=1, value=p.default_index,
                            title=f"{p.label} = {p.text(p.values[p.default_index])}",
                            show_value=False, sizing_mode="stretch_width",
                            disabled=len(p.values) == 1, css_classes=["rl-slider"],
-                           bar_color=COLORS["primary"])
+                           bar_color=COLORS["primary"], stylesheets=[InlineStyleSheet(css=SLIDER_CSS)])
                 specs.append({"kind": "slider", "label": p.label,
                               "texts": [p.text(v) for v in p.values]})
             widgets.append(w)
@@ -747,12 +757,12 @@ def playback(full_source, marker_source, columns: Sequence[str] = ("x", "y", "ya
     返回 bokeh row，可放进任意 layout。
     """
     from bokeh.layouts import row
-    from bokeh.models import Button, CustomJS, Slider
+    from bokeh.models import Button, CustomJS, InlineStyleSheet, Slider
 
     n = len(next(iter(full_source.data.values()))) if full_source.data else 1
     slider = Slider(start=0, end=max(1, n - 1), value=0, step=1, title=label,
                     sizing_mode="stretch_width", css_classes=["rl-slider"],
-                    bar_color=COLORS["accent"])
+                    bar_color=COLORS["accent"], stylesheets=[InlineStyleSheet(css=SLIDER_CSS)])
     button = Button(label="▶ 播放", width=92, css_classes=["rl-play"])
     cols = list(columns)
     move = CustomJS(args=dict(full=full_source, marker=marker_source, cols=cols, slider=slider), code="""
@@ -859,7 +869,7 @@ def _rows_to_grids(layout):
     （工具栏合并成一个，同样自动隐藏）。课程代码照常写 row(fig_a, fig_b)，这里统一替换。
     """
     from bokeh.layouts import gridplot
-    from bokeh.models import Column, Plot, Row
+    from bokeh.models import Column, InlineStyleSheet, Plot, Row
 
     if isinstance(layout, Row):
         kids = list(layout.children)
@@ -867,6 +877,10 @@ def _rows_to_grids(layout):
             mode = layout.sizing_mode
             if mode is None and any(k.sizing_mode == "stretch_width" for k in kids):
                 mode = "stretch_width"
+            # 窄屏（手机）上并排的图挤成两三百像素宽，标题、图例、刻度都会被截断或重叠：
+            # 每个子图的 :host 加一条媒体查询，让它占满整行，自动排成上下堆叠
+            for k in kids:
+                k.stylesheets = list(k.stylesheets) + [InlineStyleSheet(css=NARROW_STACK_CSS)]
             grid = gridplot([kids], sizing_mode=mode,
                             merge_tools=True, toolbar_location="right")
             grid.toolbar.logo = None

@@ -218,6 +218,7 @@ hr { border: 0; border-top: 1px dashed var(--rule-strong); margin: 2em 0; }
 :not(pre) > code {
   font-family: var(--font-mono); font-size: .86em; padding: .12em .38em; border-radius: 4px;
   background: var(--surface-2); color: var(--ink); border: 1px solid var(--rule);
+  overflow-wrap: break-word;   /* 长路径/测试名放不下时断行，不撑出页面（中等宽度的卡片里也会发生） */
 }
 
 table { border-collapse: collapse; width: 100%; font-size: .94em; margin: 0 0 1.4em; font-variant-numeric: tabular-nums; }
@@ -472,6 +473,9 @@ a.lesson-card:hover { border-color: var(--teal); box-shadow: var(--shadow); }
 }
 @media (max-width: 640px) {
   body { font-size: 15.5px; }
+  /* 窄屏：宽表格在自身内部横向滚动，不把整页撑宽；长的行内代码（测试名、路径）允许断行 */
+  .section-body table { display: block; overflow-x: auto; }
+  :not(pre) > code { overflow-wrap: anywhere; }
   .topbar { padding: 0 14px; gap: 12px; }
   .crumbs { display: none; }
   .hero { grid-template-columns: minmax(0, 1fr); gap: 8px; }

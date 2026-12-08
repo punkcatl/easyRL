@@ -404,10 +404,14 @@ def fig_noise_tau():
                          pp.Param("noise", X.NOISES, "探索噪声 σ（相对最大动作）", default=0.1),
                          pp.Param("tau", X.TAUS, "软更新系数 τ", default=0.005)], compute)
     fr = pp.make_figure("倒立摆学习曲线", "环境步数", _ret_label(None), height=300, y_range=(-1700, 50))
-    pp.add_band(fr, grid.source("r"), color=C_TD3)
+    # 曲线代表"当前所选算法"，用中性的蓝色（同实验 2 的"当前组合"）；本课红 = DDPG、青 = TD3，固定用其中一种会误导
+    pp.add_band(fr, grid.source("r"), color=pp.PALETTE[3])
+    # 纵轴自动缩放：各组合的 Q − G 从 ±10 到 −300 以上都有（如 DDPG τ = 0.05 升到 +97、σ = 0.5 τ = 1 约 −300），
+    # 固定范围会把曲线整段画到图外；加一个透明点让 0 线始终在图内
     fg = pp.make_figure("学会后的 Q − G（只画评估回报 ≥ −200 的点）", "环境步数", "Q(s, μ(s)) − G", height=300,
-                        y_range=(-100, 70), x_range=(0, 10_000))
-    pp.add_band(fg, grid.source("g"), color=C_DDPG)
+                        x_range=(0, 10_000))
+    pp.add_band(fg, grid.source("g"), color=pp.PALETTE[3])
+    fg.scatter([5000], [0], alpha=0)
     fg.add_layout(Span(location=0, dimension="width", line_color=pp.COLORS["muted"], line_dash="dashed"))
     return grid.layout(row(fr, fg, sizing_mode="stretch_width"), ncols=3)
 

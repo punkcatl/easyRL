@@ -211,7 +211,7 @@ def toy_fit_q(data_a: np.ndarray, data_r: np.ndarray, grid: np.ndarray, alpha: f
 
 # snippet-begin: cql_tabular
 def cql_tabular_fixed_point(backup: np.ndarray, pi_beta: np.ndarray, mu: np.ndarray, alpha: float) -> np.ndarray:
-    """表格 CQL 策略评估的不动点（原理一节第 4 步）：
+    """表格 CQL 策略评估的不动点（原理一节第 7 步，式 (9)）：
         Q(s,a) = B Q(s,a) - α [ μ(a|s) / π_β(a|s) - 1 ]
     backup / pi_beta / mu 形状相同（最后一维是动作）。π_β = 0 的动作在表格情形下会被压到 -∞。"""
     with np.errstate(divide="ignore"):

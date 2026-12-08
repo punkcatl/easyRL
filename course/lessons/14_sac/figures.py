@@ -85,7 +85,7 @@ def fig_boltzmann():
         st = toy_stats(alpha)
         return {"pi": {"x": TOY_A, "y": st["pi"]},
                 "v": {"x": [-1, 1], "y": [st["V"], st["V"]]},
-                "metrics": {"向左绕的概率": f"{st['p_left'] * 100:.0f}%", "策略熵 H": f"{st['H']:.2f}",
+                "metrics": {"向左绕的概率": f"{st['p_left'] * 100:.1f}%", "策略熵 H": f"{st['H']:.2f}",
                             "平均 Q：E_π[Q]": f"{st['EQ']:.3f}", "E_π[Q] + αH": f"{st['EQ'] + alpha * st['H']:.3f}",
                             "软价值 V = α log∫exp(Q/α)": f"{st['V']:.3f}"}}
 

@@ -165,7 +165,9 @@ def test_actor_critic_learns_continuous_bandit():
 
 
 def test_td3_learns_lane_keeping_quickly():
-    """车道保持上短训练（2000 步）后，贪心策略不出车道且回报远高于随机策略。"""
+    """车道保持上短训练（2000 步）后，贪心策略的评估回报远高于随机策略（> 150，满分 200），评论家的量级合理。
+
+    只检查 2 条评估 episode 的平均回报，不保证每条路都不出车道（换 10 条路评估时这个短训练的策略偶尔还会出车道）。"""
     cfg = TD3Config.td3(env_id="LaneKeep", gamma=0.9, total_steps=2000, start_steps=400,
                         eval_every=2000, eval_episodes=2, target_noise=0.05, noise_clip=0.125)
     out = train(cfg, seed=0)

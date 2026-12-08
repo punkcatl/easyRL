@@ -135,7 +135,7 @@ def fig_reward_grid():
     fb.yaxis.major_label_overrides = {0: "右车道", 1: "中间车道", 2: "左车道"}
     fb.ygrid.visible = False
 
-    fv = pp.make_figure("自车车速（红叉 = 碰撞，橙点 = 安全层改写了动作）", "时间 [s]", "车速 [m/s]", height=220,
+    fv = pp.make_figure("自车车速（红叉 = 碰撞，黄点 = 安全层改写了动作）", "时间 [s]", "车速 [m/s]", height=220,
                         y_range=(14, 31))
     fv.line("t", "v", source=ego_full, color=C["primary"], line_width=2)
     fv.scatter("t", "v", source=grid.source("ovpts"), size=7, color=C["accent"])

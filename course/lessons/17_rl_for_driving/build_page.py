@@ -448,7 +448,7 @@ page.section(
     T(r"""
     ### 第 7 步：跟车 MPC——RL 的"老司机"
 
-    跟车用课程贯穿的跟车环境 `CarFollowingEnv`（第 00、08、15 课用过），决策周期改为 $\Delta t = 0.2$ s、回合 30 s，自车加速度 $a\in[-5, 2]$ m/s²，
+    跟车用课程贯穿的跟车环境 `CarFollowingEnv`（第 00、08、15 课用过），决策周期取 $\Delta t = 0.2$ s（与第 08 课相同；环境默认 0.1 s）、回合 30 s，自车加速度 $a\in[-5, 2]$ m/s²，
     每步代价为 $w_{\text{gap}}(e/10)^2 + w_{dv}(\Delta v/5)^2 + w_{acc}(a/3)^2 + w_{jerk}(\Delta a/3)^2$（权重 1、0.5、0.1、0.1），追尾罚 −100。
 
     (a) 选状态：间距误差 $e = \text{gap} - (d_0 + h v)$（$d_0 = 5$ m，时距 $h = 1.5$ s）和相对速度 $\Delta v = v_{\text{lead}} - v$。

@@ -146,8 +146,9 @@ def test_cql_loss_values_match_hand_computation():
     assert float(cql) == pytest.approx(cql_ref, rel=1e-6)
     assert float(total) == pytest.approx(td_ref + 2.0 * cql_ref, rel=1e-6)
     assert float(cql) > 0
-    _, td0, _ = IO.cql_dqn_loss(qn, qn, batch, 0.9, 0.0)
-    assert float(IO.cql_dqn_loss(qn, qn, batch, 0.9, 0.0)[0]) == pytest.approx(float(td0))
+    total0, td0, _ = IO.cql_dqn_loss(qn, qn, batch, 0.9, 0.0)    # α = 0：总损失就是普通 TD 损失
+    assert float(total0) == pytest.approx(float(td0), rel=1e-6)
+    assert float(total0) == pytest.approx(td_ref, rel=1e-6)
 
 
 def test_cql_gradient_pushes_down_unseen_and_up_data_action():
